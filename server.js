@@ -1,5 +1,5 @@
 const express=require('express'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken'),crypto=require('crypto');
-const billing=require('./billing');
+const billing=require('./billing'),cache=require('./cache');
 const rateLimit=require('express-rate-limit'),{Pool}=require('pg');
 const db=new Pool({connectionString:process.env.DATABASE_URL});
 const {JWT_SECRET:AS,REFRESH_SECRET:RS}=process.env;
@@ -28,7 +28,7 @@ app.post('/api/auth/register',h(async(req,res)=>{const b=req.body,name=str(b.nam
  const u=await tx(async c=>{const [o]=await q('INSERT INTO orgs(name) VALUES($1) RETURNING id',[str(b.organization,'organization')],c);
   return (await q("INSERT INTO users(org_id,name,email,pass,role) VALUES($1,$2,$3,$4,'Owner') RETURNING *",[o.id,name,email,hash],c))[0]});
  res.status(201).json(tokens(u))}));
-app.post('/api/auth/login',rateLimit({windowMs:15*60e3,limit:10,keyGenerator:r=>String(r.body.email).toLowerCase(),skipSuccessfulRequests:true}),h(async(req,res)=>{
+app.post('/api/auth/login',rateLimit({windowMs:15*60e3,store:cache.limiterStore(),limit:10,keyGenerator:r=>String(r.body.email).toLowerCase(),skipSuccessfulRequests:true}),h(async(req,res)=>{
  const [u]=await q('SELECT * FROM users WHERE email=$1',[mail(req.body.email)]);
  if(!u||!await bcrypt.compare(String(req.body.password),u.pass)) fail(401,'Wrong email or password');
  res.json(tokens(u))}));
@@ -55,9 +55,10 @@ app.post('/api/password/reset',h(async(req,res)=>{const b=req.body,token=str(b.t
 // everything below needs a login; role is read from DB on every request
 app.use('/api',async(req,res,next)=>{try{req.u=await load((req.headers.authorization||'').slice(7),AS);
  if(!/^\/(usage|billing|auth)/.test(req.path)){
-  const [r]=await q(`INSERT INTO usage VALUES($1,to_char(now(),'YYYY-MM'),1) ON CONFLICT(org_id,month) DO UPDATE SET calls=usage.calls+1 RETURNING calls`,[req.u.org_id]);
+  const calls=cache.redis?await cache.hit(db,req.u.org_id)
+   :(await q(`INSERT INTO usage VALUES($1,to_char(now(),'YYYY-MM'),1) ON CONFLICT(org_id,month) DO UPDATE SET calls=usage.calls+1 RETURNING calls`,[req.u.org_id]))[0].calls;
   const [p]=await q('SELECT p.api FROM orgs o JOIN plans p ON p.name=o.plan WHERE o.id=$1',[req.u.org_id]);
-  if(r.calls>p.api) fail(429,'Monthly API limit reached. Upgrade your plan.','PLAN_LIMIT')}
+  if(calls>p.api) fail(429,'Monthly API limit reached. Upgrade your plan.','PLAN_LIMIT')}
  next()}catch(e){next(e)}});
 const allow=(...roles)=>(req,res,next)=>roles.includes(req.u.role)?next():next(Object.assign(new Error('Your role cannot do this'),{status:403,code:'FORBIDDEN'}));
 const staff=allow('Owner','Admin','Manager'),admins=allow('Owner','Admin'),owner=allow('Owner');
@@ -141,6 +142,7 @@ async function migrate(){
 }
 // started directly: run the server. required by tests: only export it
 if(require.main===module) migrate()
+ .then(()=>cache.startJobs(db))
  .then(()=>app.listen(process.env.PORT||3000,()=>console.log('FlowSuite running')))
  .catch(e=>{console.error(e);process.exit(1)});
 module.exports={app,db,migrate};

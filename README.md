@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS workspace: organizations, members and roles, projects, tasks, customers and subscription billing.
 
-**Stack:** Node.js 20, Express, PostgreSQL 16, plain HTML/JavaScript UI, Stripe (test mode), Docker.
+**Stack:** Node.js 20, Express, PostgreSQL 16, Redis + BullMQ, plain HTML/JavaScript UI, Stripe (test mode), Docker.
 
 ## Local setup
 
@@ -21,6 +21,7 @@ The app also runs without Stripe keys; plan changes are then unavailable.
 | Name | Purpose |
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string (set by Docker Compose) |
+| `REDIS_URL` | Redis for usage counters, login rate limit and the usage sync job (set by Docker Compose). Optional: without it Postgres is used |
 | `JWT_SECRET` | Signs access tokens. Required |
 | `REFRESH_SECRET` | Signs refresh tokens. Required |
 | `STRIPE_SECRET_KEY` | Stripe test secret key |
@@ -61,7 +62,7 @@ GitHub Actions runs lint, build, tests and the coverage check on every push (`.g
 
 ## Not yet done
 
-React + TypeScript UI, Prisma, Redis, billing history, customer-project linking,
+React + TypeScript UI, Prisma, billing history, customer-project linking,
 advanced analytics feature.
 
 ## Coverage

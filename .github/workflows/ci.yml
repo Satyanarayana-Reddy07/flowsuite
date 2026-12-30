@@ -23,6 +23,8 @@ jobs:
         run: timeout 90 sh -c 'until curl -sf http://localhost:3000 >/dev/null; do sleep 2; done'
       - name: Test
         run: npm test
+      - name: Check Redis usage counter
+        run: docker compose exec -T redis redis-cli --scan --pattern 'usage:*' | grep -q usage
       - name: Coverage (70% minimum)
         run: npm run coverage
         env:

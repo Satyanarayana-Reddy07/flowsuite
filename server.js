@@ -1,9 +1,12 @@
 const express=require('express'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken'),crypto=require('crypto');
+const billing=require('./billing');
 const rateLimit=require('express-rate-limit'),{Pool}=require('pg');
 const db=new Pool({connectionString:process.env.DATABASE_URL});
 const {JWT_SECRET:AS,REFRESH_SECRET:RS}=process.env;
 if(!AS||!RS) throw new Error('JWT_SECRET and REFRESH_SECRET required');
-const app=express(); app.use(express.json()); app.use(express.static('public'));
+const stripe=billing.client();
+const app=express(); app.post('/api/billing/webhook',billing.webhook(db,stripe));
+app.use(express.json()); app.use(express.static('public'));
 const fail=(status,message,code='ERROR')=>{throw Object.assign(new Error(message),{status,code})};
 const h=f=>(req,res,next)=>f(req,res).catch(next);
 const q=async(sql,p=[],c=db)=>(await c.query(sql,p)).rows;
@@ -99,13 +102,17 @@ app.patch('/api/tasks/:id',h(async(req,res)=>{const s=req.body.status;
  const r=await q(`UPDATE tasks SET status=$1 WHERE id=$2 AND org_id=$3 ${mine?'AND assignee_id=$4':''} RETURNING *`,[s,+req.params.id,req.u.org_id,...(mine?[req.u.id]:[])]);
  if(!r.length) fail(404,'Task not found');res.json(r[0])}));
 
-app.get('/api/usage',admins,h(async(req,res)=>res.json((await q(`SELECT o.plan,p.seats,p.projects,p.analytics,
+app.get('/api/usage',admins,h(async(req,res)=>res.json((await q(`SELECT o.plan,o.sub_status,p.seats,p.projects,p.analytics,
  (SELECT count(*)::int FROM users WHERE org_id=o.id) seats_used,(SELECT count(*)::int FROM projects WHERE org_id=o.id AND NOT archived) projects_used
  FROM orgs o JOIN plans p ON p.name=o.plan WHERE o.id=$1`,[req.u.org_id]))[0])));
-// MOCK billing: replace with Stripe checkout + signed webhook
-app.post('/api/billing/plan',owner,h(async(req,res)=>{const [p]=await q('SELECT name FROM plans WHERE name=$1',[req.body.plan]);
- if(!p) fail(400,'Unknown plan');await q('UPDATE orgs SET plan=$1 WHERE id=$2',[p.name,req.u.org_id]);await audit(db,req.u,'PLAN_CHANGE',p.name);res.json({plan:p.name})}));
+app.post('/api/billing/plan',owner,h(async(req,res)=>{
+ const origin=process.env.APP_URL||`${req.protocol}://${req.get('host')}`;
+ try{res.json(await billing.changePlan(db,stripe,req.u,req.body.plan,origin))}
+ catch(e){if(!e.type?.startsWith('Stripe')) throw e; console.error(e);fail(502,'Stripe error: '+e.message,'BILLING')}}));
 app.get('/api/audit',admins,h(async(req,res)=>res.json(await q('SELECT actor_id,action,target,at FROM audit_logs WHERE org_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3',[req.u.org_id,...page(req)]))));
 app.use((e,req,res,next)=>{const bad=['22P02','22007','22008'].includes(e.code);const status=e.code==='23505'?409:bad?400:e.status||500;if(status===500)console.error(e);
  res.status(status).json({error:{code:e.code||'ERROR',message:e.code==='23505'?'Email already in use':bad?'Invalid input':status===500?'Server error':e.message,status}})});
-app.listen(process.env.PORT||3000,()=>console.log('FlowSuite running'));
+// adds the billing columns to databases created before this change
+db.query('ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text')
+ .then(()=>app.listen(process.env.PORT||3000,()=>console.log('FlowSuite running')))
+ .catch(e=>{console.error(e);process.exit(1)});

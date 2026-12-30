@@ -11,4 +11,6 @@ services:
       DATABASE_URL: postgres://postgres:devpass@db:5432/flowsuite
       JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
       REFRESH_SECRET: ${REFRESH_SECRET:-dev-only-change-me-too}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     depends_on: {db: {condition: service_healthy}}

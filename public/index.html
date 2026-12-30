@@ -5,7 +5,7 @@
 <button onclick="login('/auth/register')">Register</button><button onclick="login('/auth/login')">Login</button>
 <p><input id="code" placeholder="Invite token"><button onclick="login('/invites/accept')">Accept invite</button></p></div>
 <div id="app" hidden><button onclick="logout()">Logout</button><p id="usage"></p>
-<select id="plan" onchange="act('/billing/plan','POST',{plan:this.value})"><option value="">Change plan (mock)</option><option>Free</option><option>Starter</option><option>Professional</option></select>
+<select id="plan" onchange="changePlan(this)"><option value="">Change plan</option><option>Free</option><option>Starter</option><option>Professional</option></select>
 <h2>Projects</h2><div class="staff"><input id="project" placeholder="New project"><button onclick="act('/projects','POST',{name:project.value})">Add</button></div><ul id="projects"></ul>
 <h2>Tasks</h2><div class="staff"><input id="title" placeholder="Task title"><select id="tproject"></select><select id="assignee"></select>
 <button onclick="act('/tasks','POST',{title:document.getElementById('title').value,project_id:tproject.value,assignee_id:assignee.value})">Add</button></div><ul id="tasks"></ul>
@@ -22,6 +22,9 @@ async function login(path){const d=await api(path,'POST',{organization:$('org').
  token=d.access;$('auth').hidden=true;$('app').hidden=false;load()}
 async function logout(){await api('/auth/logout','POST');location.reload()}
 async function act(p,m,b){try{await api(p,m,b)}finally{load()}}
+async function changePlan(s){const plan=s.value;s.value='';if(!plan)return;
+ const d=await api('/billing/plan','POST',{plan});if(d.url)location.href=d.url;else{alert(d.message);load()}}
+if(location.search.startsWith('?billing=')){alert(location.search.endsWith('success')?'Payment done. Login to see your new plan.':'Checkout cancelled.');history.replaceState(null,'','/')}
 async function invite(){const d=await api('/invites','POST',{email:$('invmail').value,role:$('invrole').value});$('token').textContent='Invite token (share this): '+d.token;load()}
 const fill=(id,rows,make)=>$(id).replaceChildren(...rows.map(make));
 async function load(){me=await api('/me');const staff=me.role!=='Member',admin=['Owner','Admin'].includes(me.role),owner=me.role==='Owner';
@@ -33,7 +36,7 @@ async function load(){me=await api('/me');const staff=me.role!=='Member',admin=[
  if(staff){fill('customers',await api('/customers'),c=>el('li',c.name));
   fill('members',members,m=>{const li=el('li',`${m.name} (${m.email}) - ${m.role} `);
    if(owner&&m.id!==me.id)li.append(opts(['Member','Manager','Admin'],m.role,v=>act('/members/'+m.id,'PATCH',{role:v})),el('button','Remove',{onclick:()=>act('/members/'+m.id,'DELETE')}));return li})}
- if(admin){const u=await api('/usage');$('usage').textContent=`${u.plan}: seats ${u.seats_used}/${u.seats}, projects ${u.projects_used}/${u.projects??'∞'}`;
+ if(admin){const u=await api('/usage');$('usage').textContent=`${u.plan}${u.sub_status?' ('+u.sub_status+')':''}: seats ${u.seats_used}/${u.seats}, projects ${u.projects_used}/${u.projects??'∞'}`;
   fill('audit',await api('/audit'),a=>el('li',`${new Date(a.at).toLocaleString()}: ${a.action} ${a.target} (by user ${a.actor_id})`))}
  else $('usage').textContent=''}
 </script>

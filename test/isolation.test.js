@@ -1,0 +1,11 @@
+const test=require('node:test'),assert=require('node:assert');
+const base=process.env.BASE_URL||'http://localhost:3000';
+const call=async(path,method,token,body)=>{const r=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body)});return {status:r.status,body:await r.json()}};
+const org=async n=>(await call('/auth/register','POST','',{organization:n,name:n,email:`${n}${Date.now()}@test.com`,password:'password123'})).body.access;
+test('tenant isolation and Free project limit',async()=>{const a=await org('a'),b=await org('b');
+ const p=(await call('/projects','POST',a,{name:'secret'})).body;
+ assert.deepStrictEqual((await call('/projects','GET',b)).body,[]);
+ assert.strictEqual((await call('/projects/'+p.id,'PATCH',b,{name:'hack'})).status,404);
+ assert.strictEqual((await call('/tasks','POST',b,{project_id:p.id,title:'x'})).status,404);
+ await call('/projects','POST',a,{name:'two'});
+ assert.strictEqual((await call('/projects','POST',a,{name:'three'})).status,403)});

@@ -1,0 +1,109 @@
+const express=require('express'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken'),crypto=require('crypto');
+const rateLimit=require('express-rate-limit'),{Pool}=require('pg');
+const db=new Pool({connectionString:process.env.DATABASE_URL});
+const {JWT_SECRET:AS,REFRESH_SECRET:RS}=process.env;
+if(!AS||!RS) throw new Error('JWT_SECRET and REFRESH_SECRET required');
+const app=express(); app.use(express.json()); app.use(express.static('public'));
+const fail=(status,message,code='ERROR')=>{throw Object.assign(new Error(message),{status,code})};
+const h=f=>(req,res,next)=>f(req,res).catch(next);
+const q=async(sql,p=[],c=db)=>(await c.query(sql,p)).rows;
+const str=(v,n)=>(typeof v==='string'&&v.trim()&&v.length<=200)?v.trim():fail(400,n+' is required','VALIDATION');
+const mail=v=>str(v,'email').toLowerCase();
+const pwd=v=>(typeof v==='string'&&v.length>=8&&v.length<=72)?v:fail(400,'Password must be 8-72 characters','VALIDATION');
+const tokens=u=>({access:jwt.sign({id:u.id,tv:u.tv},AS,{expiresIn:'15m'}),refresh:jwt.sign({id:u.id,tv:u.tv},RS,{expiresIn:'7d'})});
+const audit=(c,u,action,target)=>c.query('INSERT INTO audit_logs(org_id,actor_id,action,target) VALUES($1,$2,$3,$4)',[u.org_id,u.id,action,String(target)]);
+async function tx(f){const c=await db.connect();try{await c.query('BEGIN');const r=await f(c);await c.query('COMMIT');return r}
+ catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}}
+// org row lock: parallel requests cannot cross a limit
+const lockPlan=async(c,org)=>(await q('SELECT p.* FROM orgs o JOIN plans p ON p.name=o.plan WHERE o.id=$1 FOR UPDATE OF o',[org],c))[0];
+const count=async(c,sql,org)=>Number((await q(sql,[org],c))[0].count);
+
+app.post('/api/auth/register',h(async(req,res)=>{const b=req.body,name=str(b.name,'name'),email=mail(b.email);
+ const hash=await bcrypt.hash(pwd(b.password),10);
+ const u=await tx(async c=>{const [o]=await q('INSERT INTO orgs(name) VALUES($1) RETURNING id',[str(b.organization,'organization')],c);
+  return (await q("INSERT INTO users(org_id,name,email,pass,role) VALUES($1,$2,$3,$4,'Owner') RETURNING *",[o.id,name,email,hash],c))[0]});
+ res.status(201).json(tokens(u))}));
+app.post('/api/auth/login',rateLimit({windowMs:15*60e3,limit:10,keyGenerator:r=>String(r.body.email).toLowerCase(),skipSuccessfulRequests:true}),h(async(req,res)=>{
+ const [u]=await q('SELECT * FROM users WHERE email=$1',[mail(req.body.email)]);
+ if(!u||!await bcrypt.compare(String(req.body.password),u.pass)) fail(401,'Wrong email or password');
+ res.json(tokens(u))}));
+const load=async(token,secret)=>{let d;try{d=jwt.verify(token,secret)}catch{fail(401,'Invalid or expired token')}
+ return (await q('SELECT id,org_id,name,role,tv FROM users WHERE id=$1 AND tv=$2',[d.id,d.tv]))[0]||fail(401,'Session ended')};
+app.post('/api/auth/refresh',h(async(req,res)=>res.json(tokens(await load(req.body.refresh,RS)))));
+app.post('/api/invites/accept',h(async(req,res)=>{const b=req.body,name=str(b.name,'name'),hash=await bcrypt.hash(pwd(b.password),10);
+ const u=await tx(async c=>{const [i]=await q('DELETE FROM invites WHERE token=$1 RETURNING *',[str(b.token,'token')],c);
+  if(!i) fail(404,'Invite not found');
+  const p=await lockPlan(c,i.org_id);
+  if(await count(c,'SELECT count(*) FROM users WHERE org_id=$1',i.org_id)>=p.seats) fail(403,'Seat limit reached. Ask the Owner to upgrade.','PLAN_LIMIT');
+  return (await q('INSERT INTO users(org_id,name,email,pass,role) VALUES($1,$2,$3,$4,$5) RETURNING *',[i.org_id,name,i.email,hash,i.role],c))[0]});
+ res.status(201).json(tokens(u))}));
+
+// everything below needs a login; role is read from DB on every request
+app.use('/api',async(req,res,next)=>{try{req.u=await load((req.headers.authorization||'').slice(7),AS);
+ if(!/^\/(usage|billing|auth)/.test(req.path)){
+  const [r]=await q(`INSERT INTO usage VALUES($1,to_char(now(),'YYYY-MM'),1) ON CONFLICT(org_id,month) DO UPDATE SET calls=usage.calls+1 RETURNING calls`,[req.u.org_id]);
+  const [p]=await q('SELECT p.api FROM orgs o JOIN plans p ON p.name=o.plan WHERE o.id=$1',[req.u.org_id]);
+  if(r.calls>p.api) fail(429,'Monthly API limit reached. Upgrade your plan.','PLAN_LIMIT')}
+ next()}catch(e){next(e)}});
+const allow=(...roles)=>(req,res,next)=>roles.includes(req.u.role)?next():next(Object.assign(new Error('Your role cannot do this'),{status:403,code:'FORBIDDEN'}));
+const staff=allow('Owner','Admin','Manager'),admins=allow('Owner','Admin'),owner=allow('Owner');
+const page=req=>[50,(Math.max(1,parseInt(req.query.page)||1)-1)*50];
+
+app.post('/api/auth/logout',h(async(req,res)=>{await q('UPDATE users SET tv=tv+1 WHERE id=$1',[req.u.id]);res.json({ok:true})}));
+app.get('/api/me',(req,res)=>res.json(req.u));
+app.get('/api/members',staff,h(async(req,res)=>res.json(await q('SELECT id,name,email,role FROM users WHERE org_id=$1 ORDER BY id',[req.u.org_id]))));
+app.post('/api/invites',admins,h(async(req,res)=>{const email=mail(req.body.email),role=req.body.role||'Member',org=req.u.org_id;
+ if(!['Admin','Manager','Member'].includes(role)) fail(400,'Invalid role');
+ const token=crypto.randomBytes(24).toString('hex');
+ await tx(async c=>{const p=await lockPlan(c,org);
+  const used=await count(c,'SELECT (SELECT count(*) FROM users WHERE org_id=$1)+(SELECT count(*) FROM invites WHERE org_id=$1) AS count',org);
+  if(used>=p.seats) fail(403,`${p.name} plan allows ${p.seats} seats. Upgrade to Starter or Professional.`,'PLAN_LIMIT');
+  await c.query('INSERT INTO invites VALUES($1,$2,$3,$4)',[token,org,email,role]);await audit(c,req.u,'INVITE',email)});
+ res.status(201).json({token})}));
+app.patch('/api/members/:id',owner,h(async(req,res)=>{const role=req.body.role;
+ if(!['Admin','Manager','Member'].includes(role)||+req.params.id===req.u.id) fail(400,'Invalid change');
+ const r=await q('UPDATE users SET role=$1 WHERE id=$2 AND org_id=$3 RETURNING id',[role,+req.params.id,req.u.org_id]);
+ if(!r.length) fail(404,'Member not found'); await audit(db,req.u,'ROLE_CHANGE',req.params.id+' -> '+role);res.json({ok:true})}));
+app.delete('/api/members/:id',owner,h(async(req,res)=>{if(+req.params.id===req.u.id) fail(400,'Owner cannot remove self');
+ const r=await q('DELETE FROM users WHERE id=$1 AND org_id=$2 RETURNING id',[+req.params.id,req.u.org_id]);
+ if(!r.length) fail(404,'Member not found'); await audit(db,req.u,'REMOVE',req.params.id);res.json({ok:true})}));
+
+app.get('/api/projects',h(async(req,res)=>{const mine=req.u.role==='Member';
+ res.json(await q(`SELECT id,name FROM projects p WHERE org_id=$1 AND NOT archived ${mine?'AND EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=p.id AND t.assignee_id=$4)':''} ORDER BY id LIMIT $2 OFFSET $3`,
+ [req.u.org_id,...page(req),...(mine?[req.u.id]:[])]))}));
+app.post('/api/projects',staff,h(async(req,res)=>{const name=str(req.body.name,'name');
+ const r=await tx(async c=>{const p=await lockPlan(c,req.u.org_id);
+  if(p.projects!==null&&await count(c,'SELECT count(*) FROM projects WHERE org_id=$1 AND NOT archived',req.u.org_id)>=p.projects)
+   fail(403,`${p.name} plan allows ${p.projects} projects. Upgrade your plan.`,'PLAN_LIMIT');
+  return (await q('INSERT INTO projects(org_id,name) VALUES($1,$2) RETURNING id,name',[req.u.org_id,name],c))[0]});
+ res.status(201).json(r)}));
+for(const [path,table] of [['projects','projects'],['customers','customers']]){
+ app.patch(`/api/${path}/:id`,staff,h(async(req,res)=>{const r=await q(`UPDATE ${table} SET name=$1 WHERE id=$2 AND org_id=$3 RETURNING id`,[str(req.body.name,'name'),+req.params.id,req.u.org_id]);
+  if(!r.length) fail(404,'Not found');res.json(r[0])}));
+ app.delete(`/api/${path}/:id`,staff,h(async(req,res)=>{const r=await q(`UPDATE ${table} SET archived=true WHERE id=$1 AND org_id=$2 RETURNING id`,[+req.params.id,req.u.org_id]);
+  if(!r.length) fail(404,'Not found');res.json({ok:true})}))}
+app.get('/api/customers',staff,h(async(req,res)=>res.json(await q('SELECT id,name,email FROM customers WHERE org_id=$1 AND NOT archived ORDER BY id LIMIT $2 OFFSET $3',[req.u.org_id,...page(req)]))));
+app.post('/api/customers',staff,h(async(req,res)=>res.status(201).json((await q('INSERT INTO customers(org_id,name,email) VALUES($1,$2,$3) RETURNING id,name,email',[req.u.org_id,str(req.body.name,'name'),req.body.email||null]))[0])));
+
+app.get('/api/tasks',h(async(req,res)=>{const mine=req.u.role==='Member';
+ res.json(await q(`SELECT id,project_id,title,assignee_id,status,due FROM tasks WHERE org_id=$1 ${mine?'AND assignee_id=$4':''} ORDER BY id LIMIT $2 OFFSET $3`,[req.u.org_id,...page(req),...(mine?[req.u.id]:[])]))}));
+app.post('/api/tasks',staff,h(async(req,res)=>{const b=req.body,org=req.u.org_id;
+ if(!(await q('SELECT 1 FROM projects WHERE id=$1 AND org_id=$2 AND NOT archived',[+b.project_id,org])).length) fail(404,'Project not found');
+ if(b.assignee_id&&!(await q('SELECT 1 FROM users WHERE id=$1 AND org_id=$2',[+b.assignee_id,org])).length) fail(404,'Assignee not found');
+ res.status(201).json((await q('INSERT INTO tasks(org_id,project_id,title,assignee_id,due) VALUES($1,$2,$3,$4,$5) RETURNING *',[org,+b.project_id,str(b.title,'title'),+b.assignee_id||null,b.due||null]))[0])}));
+app.patch('/api/tasks/:id',h(async(req,res)=>{const s=req.body.status;
+ if(!['To Do','In Progress','Done'].includes(s)) fail(400,'Invalid status');
+ const mine=req.u.role==='Member';
+ const r=await q(`UPDATE tasks SET status=$1 WHERE id=$2 AND org_id=$3 ${mine?'AND assignee_id=$4':''} RETURNING *`,[s,+req.params.id,req.u.org_id,...(mine?[req.u.id]:[])]);
+ if(!r.length) fail(404,'Task not found');res.json(r[0])}));
+
+app.get('/api/usage',admins,h(async(req,res)=>res.json((await q(`SELECT o.plan,p.seats,p.projects,p.analytics,
+ (SELECT count(*)::int FROM users WHERE org_id=o.id) seats_used,(SELECT count(*)::int FROM projects WHERE org_id=o.id AND NOT archived) projects_used
+ FROM orgs o JOIN plans p ON p.name=o.plan WHERE o.id=$1`,[req.u.org_id]))[0])));
+// MOCK billing: replace with Stripe checkout + signed webhook
+app.post('/api/billing/plan',owner,h(async(req,res)=>{const [p]=await q('SELECT name FROM plans WHERE name=$1',[req.body.plan]);
+ if(!p) fail(400,'Unknown plan');await q('UPDATE orgs SET plan=$1 WHERE id=$2',[p.name,req.u.org_id]);await audit(db,req.u,'PLAN_CHANGE',p.name);res.json({plan:p.name})}));
+app.get('/api/audit',admins,h(async(req,res)=>res.json(await q('SELECT actor_id,action,target,at FROM audit_logs WHERE org_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3',[req.u.org_id,...page(req)]))));
+app.use((e,req,res,next)=>{const status=e.code==='23505'?409:e.status||500;if(status===500)console.error(e);
+ res.status(status).json({error:{code:e.code||'ERROR',message:e.code==='23505'?'Email already in use':status===500?'Server error':e.message,status}})});
+app.listen(process.env.PORT||3000,()=>console.log('FlowSuite running'));

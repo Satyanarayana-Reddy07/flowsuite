@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_PASSWORD: devpass, POSTGRES_DB: flowsuite}
+    volumes: ["./schema.sql:/docker-entrypoint-initdb.d/schema.sql"]
+    healthcheck: {test: ["CMD","pg_isready","-h","127.0.0.1","-U","postgres"], interval: 3s, retries: 15}
+  api:
+    build: .
+    ports: ["3000:3000"]
+    environment:
+      DATABASE_URL: postgres://postgres:devpass@db:5432/flowsuite
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+      REFRESH_SECRET: ${REFRESH_SECRET:-dev-only-change-me-too}
+    depends_on: {db: {condition: service_healthy}}

@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FlowSuite</title>
+<style>body{font:15px system-ui;max-width:640px;margin:2rem auto;padding:0 1rem}input,button,select{padding:8px;margin:3px}li{margin:4px 0}</style>
+<h1>FlowSuite</h1>
+<div id="auth"><input id="org" placeholder="Organization (register)"><input id="name" placeholder="Name (register)"><input id="email" placeholder="Email"><input id="password" type="password" placeholder="Password">
+<button onclick="login('register')">Register</button><button onclick="login('login')">Login</button></div>
+<div id="app" hidden><p id="usage"></p><select id="plan" onchange="act('/billing/plan','POST',{plan:this.value})"><option value="">Change plan (mock)</option><option>Free</option><option>Starter</option><option>Professional</option></select>
+<h2>Projects</h2><input id="project" placeholder="New project"><button onclick="act('/projects','POST',{name:project.value})">Add</button><ul id="projects"></ul>
+<h2>Customers</h2><input id="customer" placeholder="New customer"><button onclick="act('/customers','POST',{name:customer.value})">Add</button><ul id="customers"></ul></div>
+<script>
+let token;const $=id=>document.getElementById(id);
+async function api(path,method='GET',body){const r=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body)});
+ const d=await r.json();if(!r.ok){alert(d.error?d.error.message:'Too many attempts');throw d}return d}
+async function login(kind){const d=await api('/auth/'+kind,'POST',{organization:$('org').value,name:$('name').value,email:$('email').value,password:$('password').value});
+ token=d.access;$('auth').hidden=true;$('app').hidden=false;load()}
+async function list(id){const rows=await api('/'+id);$(id).replaceChildren(...rows.map(x=>{const li=document.createElement('li');li.textContent=x.name;return li}))}
+async function load(){const me=await api('/me');await list('projects');if(me.role!=='Member')await list('customers');
+ $('plan').hidden=me.role!=='Owner';if(['Owner','Admin'].includes(me.role)){const u=await api('/usage');
+ $('usage').textContent=`${u.plan}: seats ${u.seats_used}/${u.seats}, projects ${u.projects_used}/${u.projects??'∞'}`}}
+async function act(p,m,b){await api(p,m,b);load()}
+</script>

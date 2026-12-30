@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS workspace: organizations, members and roles, projects, tasks, customers and subscription billing.
 
-**Stack:** Node.js 20, Express, TypeScript, PostgreSQL 16, plain HTML/JavaScript UI, Stripe (test mode), Docker.
+**Stack:** Node.js 20, Express, TypeScript, PostgreSQL 16 with Prisma, Redis + BullMQ, React (Vite) + TypeScript + Tailwind, Stripe (test mode), Docker.
 
 ## Local setup
 
@@ -12,7 +12,9 @@ Multi-tenant SaaS workspace: organizations, members and roles, projects, tasks, 
        STRIPE_WEBHOOK_SECRET=whsec_...
 
 2. `docker compose up --build -d`
-3. Open http://localhost:3000
+3. Open http://localhost:5173 (web container). http://localhost:3000 serves the API and the same React build.
+
+For UI development: `cd web && npm install && npm run dev`.
 
 The app also runs without Stripe keys; plan changes are then unavailable.
 
@@ -58,11 +60,6 @@ GitHub Actions runs lint, build, tests and the coverage check on every push (`.g
 
 - API: [docs/openapi.json](docs/openapi.json) (open in https://editor.swagger.io)
 - Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-
-## Not yet done
-
-React + TypeScript UI, Prisma, Redis, billing history, customer-project linking,
-advanced analytics feature.
 
 ## Coverage
 

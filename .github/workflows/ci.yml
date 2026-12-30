@@ -21,6 +21,10 @@ jobs:
         run: docker compose up --build -d
       - name: Wait for API
         run: timeout 90 sh -c 'until curl -sf http://localhost:3000 >/dev/null; do sleep 2; done'
+      - name: Check React app
+        run: |
+          timeout 60 sh -c 'until curl -sf http://localhost:5173 >/dev/null; do sleep 2; done'
+          curl -sf http://localhost:3000/login | grep -q 'id="root"'
       - name: Test
         run: npm test
       - name: Check Redis usage counter

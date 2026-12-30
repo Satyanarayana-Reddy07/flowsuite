@@ -19,6 +19,8 @@ app.set('trust proxy', 1);
 app.post('/api/billing/webhook', billing.webhook(prisma, stripe));
 app.use(express.json());
 app.use(express.static('public'));
+// React routes such as /invite are resolved in the browser
+app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(__dirname, '../public/index.html')));
 const h =
   (f: (req: Request, res: Response) => Promise<unknown>): RequestHandler =>
   (req, res, next) =>

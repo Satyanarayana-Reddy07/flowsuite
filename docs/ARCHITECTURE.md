@@ -1,6 +1,6 @@
 # Architecture
 
-    Browser (public/index.html) --> Express API (server.js, billing.js) --> PostgreSQL
+    Browser (React, web/) --> Express API (src/) --> Prisma --> PostgreSQL
     Stripe --- signed webhook ----> /api/billing/webhook
 
 ## Tenant isolation

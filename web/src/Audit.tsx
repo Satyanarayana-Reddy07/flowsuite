@@ -4,7 +4,7 @@ import { api } from './api';
 import { Card, input, Pager, Problem } from './ui';
 
 type Entry = { actor_id: number | null; actor: string | null; action: string; target: string; at: string };
-const actions = ['INVITE', 'INVITE_ACCEPTED', 'ROLE_CHANGE', 'REMOVE', 'PASSWORD_RESET_ISSUED', 'PASSWORD_RESET', 'PROJECT_CUSTOMER', 'PLAN_CHANGE'];
+const actions = ['INVITE', 'INVITE_ACCEPTED', 'INVITE_CANCEL', 'ROLE_CHANGE', 'REMOVE', 'PASSWORD_RESET_ISSUED', 'PASSWORD_RESET', 'PROJECT_CUSTOMER', 'PLAN_CHANGE'];
 
 export default function Audit() {
   const [action, setAction] = useState('');

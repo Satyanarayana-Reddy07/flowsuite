@@ -238,6 +238,31 @@ app.post(
     res.status(201).json({ token });
   }),
 );
+// pending invites hold a seat, so they must be visible (to copy the link again) and cancellable
+app.get(
+  '/api/invites',
+  admins,
+  h(async (req, res) => {
+    res.json(
+      await prisma.invite.findMany({
+        where: { org_id: req.u.org_id },
+        select: { email: true, role: true, token: true },
+        orderBy: { email: 'asc' },
+      }),
+    );
+  }),
+);
+app.delete(
+  '/api/invites/:email',
+  admins,
+  h(async (req, res) => {
+    const email = String(req.params.email);
+    const r = await prisma.invite.deleteMany({ where: { email, org_id: req.u.org_id } });
+    if (!r.count) fail(404, 'Invite not found');
+    await audit(prisma, req.u, 'INVITE_CANCEL', email);
+    res.json({ ok: true });
+  }),
+);
 app.patch(
   '/api/members/:id',
   owner,

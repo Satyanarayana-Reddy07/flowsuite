@@ -247,6 +247,24 @@
       }
     },
     "/api/invites": {
+      "get": {
+        "tags": [
+          "Members"
+        ],
+        "summary": "List pending invites",
+        "description": "Allowed: Owner, Admin",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
       "post": {
         "tags": [
           "Members"
@@ -1224,6 +1242,39 @@
             "description": "Role or plan does not allow this"
           }
         }
+      }
+    },
+    "/api/invites/{email}": {
+      "delete": {
+        "tags": [
+          "Members"
+        ],
+        "summary": "Cancel a pending invite",
+        "description": "Allowed: Owner, Admin",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     }
   },

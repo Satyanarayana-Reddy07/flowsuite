@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, clear, Me, save, signedIn, Tokens } from './api';
 import AuthForm, { Field } from './AuthForm';
+import Dashboard from './Dashboard';
 
 const email: Field = { name: 'email', label: 'Email', type: 'email' };
 const password: Field = { name: 'password', label: 'Password', type: 'password' };
@@ -80,23 +81,17 @@ function Home() {
     clear();
     go('/login');
   };
-  return (
-    <main className="mx-auto mt-16 max-w-sm rounded-lg bg-white p-6 shadow">
-      <p>Signed in as <b>{me.data.name}</b> ({me.data.role})</p>
-      <button className="mt-4 rounded bg-slate-800 px-4 py-2 text-white" onClick={logout}>Log out</button>
-    </main>
-  );
+  return <Dashboard me={me.data} logout={logout} />;
 }
 
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<Home />} />
+      <Route path="/*" element={<Home />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/invite" element={<Invite />} />
       <Route path="/reset" element={<Reset />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

@@ -12,6 +12,7 @@ const h=f=>(req,res,next)=>f(req,res).catch(next);
 const q=async(sql,p=[],c=db)=>(await c.query(sql,p)).rows;
 const str=(v,n)=>(typeof v==='string'&&v.trim()&&v.length<=200)?v.trim():fail(400,n+' is required','VALIDATION');
 const mail=v=>str(v,'email').toLowerCase();
+const newMail=v=>{const e=mail(v);return /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(e)?e:fail(400,'Enter a valid email','VALIDATION')};
 const pwd=v=>(typeof v==='string'&&v.length>=8&&v.length<=72)?v:fail(400,'Password must be 8-72 characters','VALIDATION');
 const tokens=u=>({access:jwt.sign({id:u.id,tv:u.tv},AS,{expiresIn:'15m'}),refresh:jwt.sign({id:u.id,tv:u.tv},RS,{expiresIn:'7d'})});
 const audit=(c,u,action,target)=>c.query('INSERT INTO audit_logs(org_id,actor_id,action,target) VALUES($1,$2,$3,$4)',[u.org_id,u.id,action,String(target)]);
@@ -21,7 +22,7 @@ async function tx(f){const c=await db.connect();try{await c.query('BEGIN');const
 const lockPlan=async(c,org)=>(await q('SELECT p.* FROM orgs o JOIN plans p ON p.name=o.plan WHERE o.id=$1 FOR UPDATE OF o',[org],c))[0];
 const count=async(c,sql,org)=>Number((await q(sql,[org],c))[0].count);
 
-app.post('/api/auth/register',h(async(req,res)=>{const b=req.body,name=str(b.name,'name'),email=mail(b.email);
+app.post('/api/auth/register',h(async(req,res)=>{const b=req.body,name=str(b.name,'name'),email=newMail(b.email);
  const hash=await bcrypt.hash(pwd(b.password),10);
  const u=await tx(async c=>{const [o]=await q('INSERT INTO orgs(name) VALUES($1) RETURNING id',[str(b.organization,'organization')],c);
   return (await q("INSERT INTO users(org_id,name,email,pass,role) VALUES($1,$2,$3,$4,'Owner') RETURNING *",[o.id,name,email,hash],c))[0]});
@@ -56,7 +57,7 @@ const page=req=>[50,(Math.max(1,parseInt(req.query.page)||1)-1)*50];
 app.post('/api/auth/logout',h(async(req,res)=>{await q('UPDATE users SET tv=tv+1 WHERE id=$1',[req.u.id]);res.json({ok:true})}));
 app.get('/api/me',(req,res)=>res.json(req.u));
 app.get('/api/members',staff,h(async(req,res)=>res.json(await q('SELECT id,name,email,role FROM users WHERE org_id=$1 ORDER BY id',[req.u.org_id]))));
-app.post('/api/invites',admins,h(async(req,res)=>{const email=mail(req.body.email),role=req.body.role||'Member',org=req.u.org_id;
+app.post('/api/invites',admins,h(async(req,res)=>{const email=newMail(req.body.email),role=req.body.role||'Member',org=req.u.org_id;
  if(!['Admin','Manager','Member'].includes(role)) fail(400,'Invalid role');
  const token=crypto.randomBytes(24).toString('hex');
  await tx(async c=>{const p=await lockPlan(c,org);

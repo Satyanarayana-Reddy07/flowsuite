@@ -44,7 +44,7 @@ With the app running:
     npm run lint
     npm test
 
-GitHub Actions runs lint, build and tests on every push (`.github/workflows/ci.yml`).
+GitHub Actions runs lint, build, tests and the coverage check on every push (`.github/workflows/ci.yml`).
 
 ## Plans
 
@@ -62,7 +62,7 @@ GitHub Actions runs lint, build and tests on every push (`.github/workflows/ci.y
 ## Not yet done
 
 React + TypeScript UI, Prisma, Redis, billing history, customer-project linking,
-advanced analytics feature, 70% test coverage, cloud deployment.
+advanced analytics feature.
 
 ## Coverage
 

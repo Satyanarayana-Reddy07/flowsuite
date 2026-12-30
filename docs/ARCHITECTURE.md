@@ -13,7 +13,9 @@ which invalidates older tokens. The role is read from the database on every requ
 
 ## Plan limits
 Limits are rows in the `plans` table. Creating a project or invite locks the organization row,
-so parallel requests cannot pass a limit. Monthly API calls are counted in the `usage` table.
+so parallel requests cannot pass a limit. Monthly API calls are counted in Redis and saved to the `usage` table every 5 minutes
+(without `REDIS_URL` they are counted in the table directly). Paid features such as analytics are
+checked through a named entitlement read from the `plans` table.
 
 ## Billing
 The server re-reads each subscription from Stripe before updating the database, so repeated or
@@ -22,4 +24,6 @@ out-of-order events are safe. Cancelling keeps paid features until the period en
 ## Known trade-offs
 - `schema.sql` runs only on a new database; there is no migration tool yet.
 - The compose file has no database volume for data, so data is not guaranteed to survive container removal.
-- The login rate limit is held in memory, so it resets on restart and is per instance.
+- Without `REDIS_URL` the login rate limit is held in memory, per instance.
+- Invite and reset tokens are shared manually; the app does not send email.
+- Past Due has no app-side grace period; restriction follows Stripe's subscription status.

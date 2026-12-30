@@ -1048,13 +1048,25 @@
         },
         "parameters": [
           {
+            "name": "action",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "schema": {
-              "type": "integer",
-              "default": 1
-            },
-            "description": "50 items per page"
+              "type": "integer"
+            }
           }
         ]
       }
@@ -1130,6 +1142,86 @@
           },
           "404": {
             "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/billing/history": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Plan changes and Stripe invoices (Owner)",
+        "responses": {
+          "200": {
+            "description": "changes and payments"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "502": {
+            "description": "Stripe error"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/customer": {
+      "patch": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Link or unlink a customer (Owner, Admin, Manager)",
+        "responses": {
+          "200": {
+            "description": "Updated"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Project or customer not found"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "customer_id": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/analytics": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Task and workload statistics (Owner, Admin; needs ADVANCED_ANALYTICS)",
+        "responses": {
+          "200": {
+            "description": "status, overdue, members"
+          },
+          "403": {
+            "description": "Role or plan does not allow this"
           }
         }
       }

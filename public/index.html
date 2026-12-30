@@ -32,6 +32,9 @@ async function changePlan(s){const plan=s.value;s.value='';if(!plan)return;
  const d=await api('/billing/plan','POST',{plan});if(d.url)location.href=d.url;else{alert(d.message);load()}}
 if(location.search.startsWith('?billing=')){alert(location.search.endsWith('success')?'Payment done. Login to see your new plan.':'Checkout cancelled.');history.replaceState(null,'','/')}
 async function invite(){const d=await api('/invites','POST',{email:$('invmail').value,role:$('invrole').value});$('token').textContent='Invite token (share this): '+d.token;load()}
+// rename and archive buttons for projects and customers
+const manage=(kind,x)=>[el('button','Rename',{onclick:()=>{const name=prompt('New name',x.name);if(name)act(`/${kind}/${x.id}`,'PATCH',{name})}}),
+ el('button','Archive',{onclick:()=>{if(confirm(`Archive ${x.name}?`))act(`/${kind}/${x.id}`,'DELETE')}})];
 const fill=(id,rows,make)=>$(id).replaceChildren(...rows.map(make));
 let apage=1;
 async function loadAudit(n){apage=n;const rows=await api('/audit?'+new URLSearchParams({action:$('faction').value,actor:$('factor').value,page:n}));
@@ -41,11 +44,11 @@ async function load(){me=await api('/me');const staff=me.role!=='Member',admin=[
  document.querySelectorAll('.staff').forEach(e=>e.hidden=!staff);document.querySelectorAll('.admin').forEach(e=>e.hidden=!admin);$('plan').hidden=!owner;document.querySelectorAll('.owner').forEach(e=>e.hidden=!owner);
  const projects=await api('/projects');const customers=staff?await api('/customers'):[];
  fill('projects',projects,p=>{const li=el('li',p.name+' ');if(staff){const s=el('select','',{onchange:()=>act('/projects/'+p.id+'/customer','PATCH',{customer_id:s.value})});
-   s.append(el('option','No customer',{value:''}),...customers.map(c=>el('option',c.name,{value:c.id})));s.value=p.customer_id??'';li.append(s)}return li});fill('tproject',projects,p=>el('option',p.name,{value:p.id}));
+   s.append(el('option','No customer',{value:''}),...customers.map(c=>el('option',c.name,{value:c.id})));s.value=p.customer_id??'';li.append(s,...manage('projects',p))}return li});fill('tproject',projects,p=>el('option',p.name,{value:p.id}));
  const members=staff?await api('/members'):[];
  $('assignee').replaceChildren(el('option','Unassigned',{value:''}),...members.map(m=>el('option',m.name,{value:m.id})));
  fill('tasks',await api('/tasks'),t=>{const li=el('li',t.title+(t.due?` (due ${String(t.due).slice(0,10)}) `:' '));li.append(opts(['To Do','In Progress','Done'],t.status,v=>act('/tasks/'+t.id,'PATCH',{status:v})));return li});
- if(staff){fill('customers',customers,c=>el('li',c.name));
+ if(staff){fill('customers',customers,c=>{const li=el('li',c.name+' ');li.append(...manage('customers',c));return li});
   fill('members',members,m=>{const li=el('li',`${m.name} (${m.email}) - ${m.role} `);
    if(owner&&m.id!==me.id)li.append(opts(['Member','Manager','Admin'],m.role,v=>act('/members/'+m.id,'PATCH',{role:v})),el('button','Remove',{onclick:()=>act('/members/'+m.id,'DELETE')}));
    if(admin&&m.id!==me.id&&(owner||['Manager','Member'].includes(m.role)))li.append(el('button','Reset token',{onclick:()=>issueReset(m.id)}));return li})}

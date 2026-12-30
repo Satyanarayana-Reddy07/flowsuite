@@ -4,7 +4,8 @@
   "scripts": {
     "start": "node server.js",
     "lint": "eslint .",
-    "test": "node --test"
+    "test": "node --test",
+    "coverage": "c8 --include=server.js --include=billing.js --reporter=text --check-coverage --statements=70 --lines=70 node --test test/coverage.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.15.0",
-    "eslint": "^9.15.0"
+    "eslint": "^9.15.0",
+    "c8": "^10.1.3"
   }
 }

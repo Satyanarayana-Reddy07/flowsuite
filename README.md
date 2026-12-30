@@ -63,3 +63,7 @@ GitHub Actions runs lint, build and tests on every push (`.github/workflows/ci.y
 
 React + TypeScript UI, Prisma, Redis, billing history, customer-project linking,
 advanced analytics feature, 70% test coverage, cloud deployment.
+
+## Coverage
+
+Needs an empty Postgres database: `DATABASE_URL=postgres://... npm run coverage` (fails below 70%).

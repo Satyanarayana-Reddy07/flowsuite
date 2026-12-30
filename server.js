@@ -139,6 +139,8 @@ async function migrate(){
  await db.query('ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text');
  await db.query('CREATE TABLE IF NOT EXISTS resets(token text PRIMARY KEY, user_id int NOT NULL REFERENCES users ON DELETE CASCADE, expires timestamptz NOT NULL)');
 }
-migrate()
+// started directly: run the server. required by tests: only export it
+if(require.main===module) migrate()
  .then(()=>app.listen(process.env.PORT||3000,()=>console.log('FlowSuite running')))
  .catch(e=>{console.error(e);process.exit(1)});
+module.exports={app,db,migrate};

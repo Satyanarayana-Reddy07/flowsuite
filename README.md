@@ -1,8 +1,29 @@
 # FlowSuite
 
+**Live demo:** https://flowsuite-yfal.onrender.com/ (the free server may take a minute to wake up)
+
 Multi-tenant SaaS workspace: organizations, members and roles, projects, tasks, customers and subscription billing.
 
 **Stack:** Node.js 20, Express, TypeScript, PostgreSQL 16 with Prisma, Redis + BullMQ, React (Vite) + TypeScript + Tailwind, Stripe (test mode), Docker.
+
+## Features
+
+- Register, log in, password reset by email, JWT access and refresh tokens
+- Each organization's data is isolated; roles: Owner, Admin, Manager, Member
+- Projects, tasks and customers
+- Free, Starter and Professional plans with seat, project and API limits
+- Stripe test-mode checkout, webhook and billing history
+- Member invites, audit log and analytics
+
+## Screenshots
+
+**Billing and plan usage**
+
+![Billing page](docs/screenshots/billing.png)
+
+**Plan limit on the Free plan**
+
+![Project limit message](docs/screenshots/plan-limit.png)
 
 ## Local setup
 

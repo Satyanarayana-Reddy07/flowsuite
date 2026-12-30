@@ -19,5 +19,5 @@ export async function sendReset(to: string, link: string) {
     }),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!r.ok) throw new Error('Email API returned ' + r.status);
+  if (!r.ok) throw new Error('Email API returned ' + r.status + ' ' + (await r.text()));
 }

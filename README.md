@@ -62,8 +62,7 @@ GitHub Actions runs lint, build, tests and the coverage check on every push (`.g
 
 ## Not yet done
 
-React + TypeScript UI, Prisma,
-advanced analytics feature.
+React + TypeScript UI, Prisma.
 
 ## Coverage
 

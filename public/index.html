@@ -8,11 +8,12 @@
 <div id="app" hidden><button onclick="logout()">Logout</button><p id="usage"></p>
 <select id="plan" onchange="changePlan(this)"><option value="">Change plan</option><option>Free</option><option>Starter</option><option>Professional</option></select>
 <h2>Projects</h2><div class="staff"><input id="project" placeholder="New project"><button onclick="act('/projects','POST',{name:project.value})">Add</button></div><ul id="projects"></ul>
-<h2>Tasks</h2><div class="staff"><input id="title" placeholder="Task title"><select id="tproject"></select><select id="assignee"></select>
-<button onclick="act('/tasks','POST',{title:document.getElementById('title').value,project_id:tproject.value,assignee_id:assignee.value})">Add</button></div><ul id="tasks"></ul>
+<h2>Tasks</h2><div class="staff"><input id="title" placeholder="Task title"><select id="tproject"></select><select id="assignee"></select><input id="due" type="date" title="Due date">
+<button onclick="act('/tasks','POST',{title:document.getElementById('title').value,project_id:tproject.value,assignee_id:assignee.value,due:due.value})">Add</button></div><ul id="tasks"></ul>
 <div class="staff"><h2>Customers</h2><input id="customer" placeholder="New customer"><button onclick="act('/customers','POST',{name:customer.value})">Add</button><ul id="customers"></ul>
 <h2>Members</h2><div class="admin"><input id="invmail" placeholder="Invite email"><select id="invrole"><option>Member</option><option>Manager</option><option>Admin</option></select><button onclick="invite()">Invite</button><p id="token"></p></div><ul id="members"></ul></div>
 <div class="owner"><h2>Billing history</h2><h3>Payments</h3><ul id="payments"></ul><h3>Plan changes</h3><ul id="changes"></ul></div>
+<div id="analytics" hidden><h2>Analytics</h2><p id="summary"></p><ul id="workload"></ul></div>
 <div class="admin"><h2>Audit log</h2><ul id="audit"></ul></div></div>
 <script>
 let token,me;const $=id=>document.getElementById(id);
@@ -38,7 +39,7 @@ async function load(){me=await api('/me');const staff=me.role!=='Member',admin=[
    s.append(el('option','No customer',{value:''}),...customers.map(c=>el('option',c.name,{value:c.id})));s.value=p.customer_id??'';li.append(s)}return li});fill('tproject',projects,p=>el('option',p.name,{value:p.id}));
  const members=staff?await api('/members'):[];
  $('assignee').replaceChildren(el('option','Unassigned',{value:''}),...members.map(m=>el('option',m.name,{value:m.id})));
- fill('tasks',await api('/tasks'),t=>{const li=el('li',t.title+' ');li.append(opts(['To Do','In Progress','Done'],t.status,v=>act('/tasks/'+t.id,'PATCH',{status:v})));return li});
+ fill('tasks',await api('/tasks'),t=>{const li=el('li',t.title+(t.due?` (due ${String(t.due).slice(0,10)}) `:' '));li.append(opts(['To Do','In Progress','Done'],t.status,v=>act('/tasks/'+t.id,'PATCH',{status:v})));return li});
  if(staff){fill('customers',customers,c=>el('li',c.name));
   fill('members',members,m=>{const li=el('li',`${m.name} (${m.email}) - ${m.role} `);
    if(owner&&m.id!==me.id)li.append(opts(['Member','Manager','Admin'],m.role,v=>act('/members/'+m.id,'PATCH',{role:v})),el('button','Remove',{onclick:()=>act('/members/'+m.id,'DELETE')}));
@@ -47,6 +48,9 @@ async function load(){me=await api('/me');const staff=me.role!=='Member',admin=[
   fill('payments',h.payments,p=>{const li=el('li',`${new Date(p.date).toLocaleDateString()}: ${p.currency} ${p.amount} (${p.status}) `);if(p.url)li.append(el('a','Invoice',{href:p.url,target:'_blank'}));return li});
   fill('changes',h.changes,c=>el('li',`${new Date(c.at).toLocaleString()}: ${c.target}`))}
  if(admin){const u=await api('/usage');$('usage').textContent=`${u.plan}${u.sub_status?' ('+u.sub_status+')':''}: seats ${u.seats_used}/${u.seats}, projects ${u.projects_used}/${u.projects??'∞'}`;
+  $('analytics').hidden=!u.analytics;
+  if(u.analytics){const a=await api('/analytics');$('summary').textContent=a.status.map(s=>`${s.status}: ${s.count}`).join(', ')+` | Overdue: ${a.overdue}`;
+   fill('workload',a.members,m=>el('li',`${m.name}: ${m.open} open, ${m.done} done`))}
   fill('audit',await api('/audit'),a=>el('li',`${new Date(a.at).toLocaleString()}: ${a.action} ${a.target} (by user ${a.actor_id})`))}
- else $('usage').textContent=''}
+ else{$('usage').textContent='';$('analytics').hidden=true}}
 </script>

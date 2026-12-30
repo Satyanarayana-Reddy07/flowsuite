@@ -119,7 +119,7 @@ app.get('/api/customers',staff,h(async(req,res)=>res.json(await q('SELECT id,nam
 app.post('/api/customers',staff,h(async(req,res)=>res.status(201).json((await q('INSERT INTO customers(org_id,name,email) VALUES($1,$2,$3) RETURNING id,name,email',[req.u.org_id,str(req.body.name,'name'),req.body.email||null]))[0])));
 
 app.get('/api/tasks',h(async(req,res)=>{const mine=req.u.role==='Member';
- res.json(await q(`SELECT id,project_id,title,assignee_id,status,due FROM tasks WHERE org_id=$1 ${mine?'AND assignee_id=$4':''} ORDER BY id LIMIT $2 OFFSET $3`,[req.u.org_id,...page(req),...(mine?[req.u.id]:[])]))}));
+ res.json(await q(`SELECT id,project_id,title,assignee_id,status,due::text AS due FROM tasks WHERE org_id=$1 ${mine?'AND assignee_id=$4':''} ORDER BY id LIMIT $2 OFFSET $3`,[req.u.org_id,...page(req),...(mine?[req.u.id]:[])]))}));
 app.post('/api/tasks',staff,h(async(req,res)=>{const b=req.body,org=req.u.org_id;
  if(!(await q('SELECT 1 FROM projects WHERE id=$1 AND org_id=$2 AND NOT archived',[+b.project_id,org])).length) fail(404,'Project not found');
  if(b.assignee_id&&!(await q('SELECT 1 FROM users WHERE id=$1 AND org_id=$2',[+b.assignee_id,org])).length) fail(404,'Assignee not found');
@@ -140,6 +140,17 @@ app.post('/api/billing/plan',owner,h(async(req,res)=>{
 app.get('/api/billing/history',owner,h(async(req,res)=>{
  try{res.json(await billing.history(db,stripe,req.u.org_id))}
  catch(e){if(!e.type?.startsWith('Stripe')) throw e; console.error(e);fail(502,'Stripe error: '+e.message,'BILLING')}}));
+// named entitlement, resolved from the organization's plan row (never from the plan name)
+const ENTITLEMENTS={ADVANCED_ANALYTICS:'analytics'};
+const entitled=name=>(req,res,next)=>(async()=>{const [p]=await q('SELECT p.* FROM orgs o JOIN plans p ON p.name=o.plan WHERE o.id=$1',[req.u.org_id]);
+ if(!p[ENTITLEMENTS[name]]) fail(403,'Your plan does not include advanced analytics. Upgrade your plan.','PLAN_LIMIT');next()})().catch(next);
+app.get('/api/analytics',admins,entitled('ADVANCED_ANALYTICS'),h(async(req,res)=>{const org=[req.u.org_id];
+ const live='FROM tasks t JOIN projects p ON p.id=t.project_id AND NOT p.archived';
+ res.json({
+  status:await q(`SELECT t.status,count(*)::int AS count ${live} WHERE t.org_id=$1 GROUP BY t.status ORDER BY t.status`,org),
+  overdue:(await q(`SELECT count(*)::int AS count ${live} WHERE t.org_id=$1 AND t.status<>'Done' AND t.due<CURRENT_DATE`,org))[0].count,
+  members:await q(`SELECT u.name,count(t.id) FILTER (WHERE t.status<>'Done')::int AS open,count(t.id) FILTER (WHERE t.status='Done')::int AS done
+   FROM users u LEFT JOIN (SELECT t.* ${live}) t ON t.assignee_id=u.id WHERE u.org_id=$1 GROUP BY u.id ORDER BY u.id`,org)})}));
 app.get('/api/audit',admins,h(async(req,res)=>res.json(await q('SELECT actor_id,action,target,at FROM audit_logs WHERE org_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3',[req.u.org_id,...page(req)]))));
 app.use((e,req,res,next)=>{const bad=['22P02','22007','22008'].includes(e.code);const status=e.code==='23505'?409:bad?400:e.status||500;if(status===500)console.error(e);
  res.status(status).json({error:{code:e.code||'ERROR',message:e.code==='23505'?'Email already in use':bad?'Invalid input':status===500?'Server error':e.message,status}})});

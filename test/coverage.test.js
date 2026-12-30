@@ -77,6 +77,15 @@ test('API and billing, in process',{skip},async t=>{
    await ok(404,'DELETE',`/${kind}/999999`,a);
   }
   await ok(200,'GET','/usage',a);
+  await ok(403,'GET','/analytics',a);                 // Free plan
+  await ok(403,'GET','/analytics',m.access);
+  await db.query("UPDATE orgs SET plan='Professional' WHERE id=$1",[me.org_id]);
+  const live=await ok(201,'POST','/projects',a,{name:'live'});
+  await ok(201,'POST','/tasks',a,{project_id:live.id,title:'late',due:'2020-01-01'});
+  const stats=await ok(200,'GET','/analytics',a);
+  assert.strictEqual(stats.overdue,1);
+  assert.deepStrictEqual(stats.status,[{status:'To Do',count:1}]);
+  await db.query("UPDATE orgs SET plan='Free' WHERE id=$1",[me.org_id]);
   await ok(200,'GET','/audit',a);
   await ok(503,'POST','/billing/plan',a,{plan:'Starter'});
   await ok(400,'POST','/billing/plan',a,{plan:'Gold'});

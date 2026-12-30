@@ -16,7 +16,7 @@ async function sync(db,stripe,subId){
   else if(['canceled','unpaid','incomplete_expired'].includes(s.status)&&o&&o.stripe_sub===s.id)
    next={plan:'Free',sub:null,status:'EXPIRED'};
   if(o&&next){
-   await c.query('UPDATE orgs SET plan=$1,stripe_sub=$2,sub_status=$3 WHERE id=$4',[next.plan,next.sub,next.status,org]);
+   await c.query('UPDATE orgs SET plan=$1,stripe_sub=$2,sub_status=$3,stripe_customer=COALESCE($5,stripe_customer) WHERE id=$4',[next.plan,next.sub,next.status,org,s.customer||null]);
    if(o.plan!==next.plan||o.sub_status!==next.status)
     await c.query('INSERT INTO audit_logs(org_id,actor_id,action,target) VALUES($1,$2,$3,$4)',
      [org,Number(s.metadata.user_id)||null,'PLAN_CHANGE',`${next.plan} (${next.status})`]);
@@ -54,7 +54,7 @@ async function changePlan(db,stripe,user,planName,origin){
  const [p]=(await db.query('SELECT name,price FROM plans WHERE name=$1',[planName])).rows;
  if(!p) fail(400,'Unknown plan');
  if(!stripe) fail(503,'Billing is not configured. Set STRIPE_SECRET_KEY.');
- const [o]=(await db.query('SELECT plan,stripe_sub FROM orgs WHERE id=$1',[user.org_id])).rows;
+ const [o]=(await db.query('SELECT plan,stripe_sub,stripe_customer FROM orgs WHERE id=$1',[user.org_id])).rows;
  if(p.price===0){
   if(!o.stripe_sub) fail(400,'You are already on the Free plan');
   await stripe.subscriptions.update(o.stripe_sub,{cancel_at_period_end:true});
@@ -70,8 +70,16 @@ async function changePlan(db,stripe,user,planName,origin){
   await sync(db,stripe,s.id);
   return {message:`Plan changed to ${p.name}`};
  }
- const session=await stripe.checkout.sessions.create({mode:'subscription',line_items:[{price_data,quantity:1}],
+ const session=await stripe.checkout.sessions.create({mode:'subscription',customer:o.stripe_customer||undefined,line_items:[{price_data,quantity:1}],
   metadata,subscription_data:{metadata},success_url:origin+'/?billing=success',cancel_url:origin+'/?billing=cancelled'});
  return {url:session.url};
 }
-module.exports={client,webhook,changePlan,sync};
+// plan changes come from our audit log, payments from Stripe invoices
+async function history(db,stripe,orgId){
+ const changes=(await db.query("SELECT target,at FROM audit_logs WHERE org_id=$1 AND action='PLAN_CHANGE' ORDER BY id DESC LIMIT 20",[orgId])).rows;
+ const [o]=(await db.query('SELECT stripe_sub,stripe_customer FROM orgs WHERE id=$1',[orgId])).rows;
+ const filter=o.stripe_customer?{customer:o.stripe_customer}:o.stripe_sub?{subscription:o.stripe_sub}:null;
+ const list=stripe&&filter?(await stripe.invoices.list({...filter,limit:20})).data:[];
+ return {changes,payments:list.map(i=>({date:new Date(i.created*1000),amount:i.amount_paid/100,currency:i.currency.toUpperCase(),status:i.status,url:i.hosted_invoice_url}))};
+}
+module.exports={client,webhook,changePlan,sync,history};

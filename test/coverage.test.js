@@ -100,6 +100,12 @@ test('API and billing, in process',{skip},async t=>{
   sub.status='canceled';
   await billing.sync(db,stripe,sub.id);
   assert.deepStrictEqual(await org(),{plan:'Free',sub_status:'EXPIRED'});
+  stripe.invoices={list:async()=>({data:[{created:1700000000,amount_paid:49900,currency:'inr',status:'paid',hosted_invoice_url:'https://invoice.test'}]})};
+  await db.query('UPDATE orgs SET stripe_customer=$1 WHERE id=$2',['cus_1',u.org_id]);
+  const h=await billing.history(db,stripe,u.org_id);
+  assert.strictEqual(h.payments[0].amount,499);
+  assert.ok(h.changes.length>=3);
+  await ok(200,'GET','/billing/history',x.access);
  });
 
  await t.test('webhook signature and events',async()=>{

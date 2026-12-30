@@ -12,6 +12,7 @@
 <button onclick="act('/tasks','POST',{title:document.getElementById('title').value,project_id:tproject.value,assignee_id:assignee.value})">Add</button></div><ul id="tasks"></ul>
 <div class="staff"><h2>Customers</h2><input id="customer" placeholder="New customer"><button onclick="act('/customers','POST',{name:customer.value})">Add</button><ul id="customers"></ul>
 <h2>Members</h2><div class="admin"><input id="invmail" placeholder="Invite email"><select id="invrole"><option>Member</option><option>Manager</option><option>Admin</option></select><button onclick="invite()">Invite</button><p id="token"></p></div><ul id="members"></ul></div>
+<div class="owner"><h2>Billing history</h2><h3>Payments</h3><ul id="payments"></ul><h3>Plan changes</h3><ul id="changes"></ul></div>
 <div class="admin"><h2>Audit log</h2><ul id="audit"></ul></div></div>
 <script>
 let token,me;const $=id=>document.getElementById(id);
@@ -31,7 +32,7 @@ if(location.search.startsWith('?billing=')){alert(location.search.endsWith('succ
 async function invite(){const d=await api('/invites','POST',{email:$('invmail').value,role:$('invrole').value});$('token').textContent='Invite token (share this): '+d.token;load()}
 const fill=(id,rows,make)=>$(id).replaceChildren(...rows.map(make));
 async function load(){me=await api('/me');const staff=me.role!=='Member',admin=['Owner','Admin'].includes(me.role),owner=me.role==='Owner';
- document.querySelectorAll('.staff').forEach(e=>e.hidden=!staff);document.querySelectorAll('.admin').forEach(e=>e.hidden=!admin);$('plan').hidden=!owner;
+ document.querySelectorAll('.staff').forEach(e=>e.hidden=!staff);document.querySelectorAll('.admin').forEach(e=>e.hidden=!admin);$('plan').hidden=!owner;document.querySelectorAll('.owner').forEach(e=>e.hidden=!owner);
  const projects=await api('/projects');fill('projects',projects,p=>el('li',p.name));fill('tproject',projects,p=>el('option',p.name,{value:p.id}));
  const members=staff?await api('/members'):[];
  $('assignee').replaceChildren(el('option','Unassigned',{value:''}),...members.map(m=>el('option',m.name,{value:m.id})));
@@ -40,6 +41,9 @@ async function load(){me=await api('/me');const staff=me.role!=='Member',admin=[
   fill('members',members,m=>{const li=el('li',`${m.name} (${m.email}) - ${m.role} `);
    if(owner&&m.id!==me.id)li.append(opts(['Member','Manager','Admin'],m.role,v=>act('/members/'+m.id,'PATCH',{role:v})),el('button','Remove',{onclick:()=>act('/members/'+m.id,'DELETE')}));
    if(admin&&m.id!==me.id&&(owner||['Manager','Member'].includes(m.role)))li.append(el('button','Reset token',{onclick:()=>issueReset(m.id)}));return li})}
+ if(owner){const h=await api('/billing/history');
+  fill('payments',h.payments,p=>{const li=el('li',`${new Date(p.date).toLocaleDateString()}: ${p.currency} ${p.amount} (${p.status}) `);if(p.url)li.append(el('a','Invoice',{href:p.url,target:'_blank'}));return li});
+  fill('changes',h.changes,c=>el('li',`${new Date(c.at).toLocaleString()}: ${c.target}`))}
  if(admin){const u=await api('/usage');$('usage').textContent=`${u.plan}${u.sub_status?' ('+u.sub_status+')':''}: seats ${u.seats_used}/${u.seats}, projects ${u.projects_used}/${u.projects??'∞'}`;
   fill('audit',await api('/audit'),a=>el('li',`${new Date(a.at).toLocaleString()}: ${a.action} ${a.target} (by user ${a.actor_id})`))}
  else $('usage').textContent=''}

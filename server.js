@@ -131,13 +131,16 @@ app.post('/api/billing/plan',owner,h(async(req,res)=>{
  const origin=process.env.APP_URL||process.env.RENDER_EXTERNAL_URL||`${req.protocol}://${req.get('host')}`;
  try{res.json(await billing.changePlan(db,stripe,req.u,req.body.plan,origin))}
  catch(e){if(!e.type?.startsWith('Stripe')) throw e; console.error(e);fail(502,'Stripe error: '+e.message,'BILLING')}}));
+app.get('/api/billing/history',owner,h(async(req,res)=>{
+ try{res.json(await billing.history(db,stripe,req.u.org_id))}
+ catch(e){if(!e.type?.startsWith('Stripe')) throw e; console.error(e);fail(502,'Stripe error: '+e.message,'BILLING')}}));
 app.get('/api/audit',admins,h(async(req,res)=>res.json(await q('SELECT actor_id,action,target,at FROM audit_logs WHERE org_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3',[req.u.org_id,...page(req)]))));
 app.use((e,req,res,next)=>{const bad=['22P02','22007','22008'].includes(e.code);const status=e.code==='23505'?409:bad?400:e.status||500;if(status===500)console.error(e);
  res.status(status).json({error:{code:e.code||'ERROR',message:e.code==='23505'?'Email already in use':bad?'Invalid input':status===500?'Server error':e.message,status}})});
 // cloud databases start empty: create the tables once, then add billing columns to older databases
 async function migrate(){
  if(!(await q("SELECT to_regclass('orgs') AS t"))[0].t) await db.query(require('fs').readFileSync(require.resolve('./schema.sql'),'utf8'));
- await db.query('ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text');
+ await db.query('ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text, ADD COLUMN IF NOT EXISTS stripe_customer text');
  await db.query('CREATE TABLE IF NOT EXISTS resets(token text PRIMARY KEY, user_id int NOT NULL REFERENCES users ON DELETE CASCADE, expires timestamptz NOT NULL)');
 }
 // started directly: run the server. required by tests: only export it

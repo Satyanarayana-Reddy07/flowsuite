@@ -1,0 +1,22 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - name: Lint
+        run: npm run lint
+      - name: Build and start
+        run: docker compose up --build -d
+      - name: Wait for API
+        run: timeout 90 sh -c 'until curl -sf http://localhost:3000 >/dev/null; do sleep 2; done'
+      - name: Test
+        run: npm test
+      - name: API logs
+        if: failure()
+        run: docker compose logs api --tail 50

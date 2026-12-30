@@ -16,8 +16,8 @@ async function hit(db: Database, org: number) {
   const m = month(),
     key = `usage:${m}:${org}`;
   if (!(await r_.exists(key))) {
-    const r = await db.query('SELECT calls FROM usage WHERE org_id=$1 AND month=$2', [org, m]);
-    await r_.set(key, r.rows[0]?.calls || 0, 'EX', 40 * 86400, 'NX');
+    const row = await db.usage.findUnique({ where: { org_id_month: { org_id: org, month: m } } });
+    await r_.set(key, row?.calls || 0, 'EX', 40 * 86400, 'NX');
   }
   return r_.incr(key);
 }
@@ -31,11 +31,9 @@ async function syncUsage(db: Database) {
       const [, m, org] = key.split(':'),
         calls = await redis.get(key);
       if (calls === null) continue;
-      await db.query(
-        `INSERT INTO usage SELECT id,$2,$3 FROM orgs WHERE id=$1
-    ON CONFLICT(org_id,month) DO UPDATE SET calls=GREATEST(usage.calls,EXCLUDED.calls)`,
-        [org, m, calls],
-      );
+      await db.$executeRaw`
+        INSERT INTO usage SELECT id,${m},${Number(calls)}::int FROM orgs WHERE id=${Number(org)}::int
+        ON CONFLICT(org_id,month) DO UPDATE SET calls=GREATEST(usage.calls,EXCLUDED.calls)`;
       if (m < now) await redis.del(key);
     }
 }

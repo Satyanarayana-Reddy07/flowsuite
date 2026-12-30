@@ -2,16 +2,13 @@ import express, { NextFunction, Request, RequestHandler, Response } from 'expres
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
-import fs from 'fs';
+import { execFileSync } from 'child_process';
 import path from 'path';
 import rateLimit from 'express-rate-limit';
-import { Pool } from 'pg';
 import * as billing from './billing';
 import * as cache from './cache';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { AppError, Role, User, fail } from './types';
-const db = new Pool({ connectionString: process.env.DATABASE_URL });
-// queries are moving to Prisma in stages; pg remains for the ones not yet moved
 const prisma = new PrismaClient();
 if (!process.env.JWT_SECRET || !process.env.REFRESH_SECRET) throw new Error('JWT_SECRET and REFRESH_SECRET required');
 const AS = process.env.JWT_SECRET,
@@ -19,7 +16,7 @@ const AS = process.env.JWT_SECRET,
 const stripe = billing.client();
 const app = express();
 app.set('trust proxy', 1);
-app.post('/api/billing/webhook', billing.webhook(db, stripe));
+app.post('/api/billing/webhook', billing.webhook(prisma, stripe));
 app.use(express.json());
 app.use(express.static('public'));
 const h =
@@ -167,7 +164,7 @@ app.use('/api', async (req, res, next) => {
     req.u = await load((req.headers.authorization || '').slice(7), AS);
     if (!/^\/(usage|billing|auth)/.test(req.path)) {
       const calls = cache.redis
-        ? await cache.hit(db, req.u.org_id)
+        ? await cache.hit(prisma, req.u.org_id)
         : (
             await prisma.$queryRaw<{ calls: number }[]>`
               INSERT INTO usage VALUES(${req.u.org_id}::int,to_char(now(),'YYYY-MM'),1)
@@ -488,7 +485,7 @@ app.post(
     const origin =
       process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || `${req.protocol}://${req.get('host')}`;
     try {
-      res.json(await billing.changePlan(db, stripe, req.u, req.body.plan, origin));
+      res.json(await billing.changePlan(prisma, stripe, req.u, req.body.plan, origin));
     } catch (e: any) {
       if (!e.type?.startsWith('Stripe')) throw e;
       console.error(e);
@@ -501,7 +498,7 @@ app.get(
   owner,
   h(async (req, res) => {
     try {
-      res.json(await billing.history(db, stripe, req.u.org_id));
+      res.json(await billing.history(prisma, stripe, req.u.org_id));
     } catch (e: any) {
       if (!e.type?.startsWith('Stripe')) throw e;
       console.error(e);
@@ -594,25 +591,35 @@ app.use((e: any, _req: Request, res: Response, _next: NextFunction) => {
       },
     });
 });
-// cloud databases start empty: create the tables once, then add billing columns to older databases
+// applies Prisma migrations; a database created before Prisma is marked as already at 0_init
 async function migrate() {
-  if (!(await db.query("SELECT to_regclass('orgs') AS t")).rows[0].t)
-    await db.query(fs.readFileSync(path.join(__dirname, '../schema.sql'), 'utf8'));
-  await db.query(
-    'ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text, ADD COLUMN IF NOT EXISTS stripe_customer text',
-  );
-  await db.query('ALTER TABLE projects ADD COLUMN IF NOT EXISTS customer_id int REFERENCES customers');
-  await db.query(
-    'CREATE TABLE IF NOT EXISTS resets(token text PRIMARY KEY, user_id int NOT NULL REFERENCES users ON DELETE CASCADE, expires timestamptz NOT NULL)',
-  );
+  const root = path.join(__dirname, '..');
+  const cli = (...args: string[]) =>
+    execFileSync(process.execPath, [require.resolve('prisma/build/index.js'), 'migrate', ...args], {
+      cwd: root,
+      stdio: 'inherit',
+    });
+  const [t] = await prisma.$queryRaw<{ app: boolean; history: boolean }[]>`
+    SELECT to_regclass('orgs') IS NOT NULL AS app, to_regclass('_prisma_migrations') IS NOT NULL AS history`;
+  if (t.app && !t.history) {
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text, ADD COLUMN IF NOT EXISTS stripe_customer text',
+    );
+    await prisma.$executeRawUnsafe('ALTER TABLE projects ADD COLUMN IF NOT EXISTS customer_id int REFERENCES customers');
+    await prisma.$executeRawUnsafe(
+      'CREATE TABLE IF NOT EXISTS resets(token text PRIMARY KEY, user_id int NOT NULL REFERENCES users ON DELETE CASCADE, expires timestamptz NOT NULL)',
+    );
+    cli('resolve', '--applied', '0_init');
+  }
+  cli('deploy');
 }
 // started directly: run the server. required by tests: only export it
 if (require.main === module)
   migrate()
-    .then(() => cache.startJobs(db))
+    .then(() => cache.startJobs(prisma))
     .then(() => app.listen(process.env.PORT || 3000, () => console.log('FlowSuite running')))
     .catch((e) => {
       console.error(e);
       process.exit(1);
     });
-export { app, db, migrate };
+export { app, prisma, migrate };

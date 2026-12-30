@@ -10,3 +10,7 @@ CREATE TABLE tasks(id serial PRIMARY KEY, org_id int NOT NULL REFERENCES orgs, p
 CREATE TABLE customers(id serial PRIMARY KEY, org_id int NOT NULL REFERENCES orgs, name text NOT NULL, email text, archived bool DEFAULT false);
 CREATE TABLE audit_logs(id serial PRIMARY KEY, org_id int NOT NULL, actor_id int, action text, target text, at timestamptz DEFAULT now());
 CREATE TABLE usage(org_id int, month text, calls int, PRIMARY KEY(org_id,month));
+
+ALTER TABLE orgs ADD COLUMN stripe_sub text, ADD COLUMN sub_status text, ADD COLUMN stripe_customer text;
+ALTER TABLE projects ADD COLUMN customer_id int REFERENCES customers;
+CREATE TABLE resets(token text PRIMARY KEY, user_id int NOT NULL REFERENCES users ON DELETE CASCADE, expires timestamptz NOT NULL);

@@ -16,5 +16,4 @@ COPY prisma ./prisma
 RUN npm install --omit=dev
 COPY --from=build /app/dist ./dist
 COPY public ./public
-COPY schema.sql .
 CMD ["node","dist/server.js"]

@@ -14,6 +14,7 @@ model Plan {
   projects Int?
   api Int?
   analytics Boolean?
+  orgs Org[]
 
   @@map("plans")
 }
@@ -25,6 +26,12 @@ model Org {
   stripe_sub String?
   sub_status String?
   stripe_customer String?
+  planRef Plan @relation(fields: [plan], references: [name], onDelete: NoAction, onUpdate: NoAction)
+  users User[]
+  invites Invite[]
+  projects Project[]
+  tasks Task[]
+  customers Customer[]
 
   @@map("orgs")
 }
@@ -37,6 +44,9 @@ model User {
   pass String
   role String
   tv Int @default(0)
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tasks Task[]
+  resets Reset[]
 
   @@map("users")
 }
@@ -46,6 +56,7 @@ model Invite {
   org_id Int
   email String @unique
   role String
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@map("invites")
 }
@@ -56,6 +67,9 @@ model Project {
   name String
   archived Boolean? @default(false)
   customer_id Int?
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  customer Customer? @relation(fields: [customer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tasks Task[]
 
   @@map("projects")
 }
@@ -68,6 +82,9 @@ model Task {
   assignee_id Int?
   status String @default("To Do")
   due DateTime? @db.Date
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  project Project @relation(fields: [project_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  assignee User? @relation(fields: [assignee_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@map("tasks")
 }
@@ -78,6 +95,8 @@ model Customer {
   name String
   email String?
   archived Boolean? @default(false)
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  projects Project[]
 
   @@map("customers")
 }
@@ -106,6 +125,7 @@ model Reset {
   token String @id
   user_id Int
   expires DateTime @db.Timestamptz(6)
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@map("resets")
 }

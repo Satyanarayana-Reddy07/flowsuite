@@ -1,5 +1,6 @@
 const js = require('@eslint/js');
 module.exports = [
+  { ignores: ['dist/**'] },
   js.configs.recommended,
   {
     languageOptions: {

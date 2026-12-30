@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS workspace: organizations, members and roles, projects, tasks, customers and subscription billing.
 
-**Stack:** Node.js 20, Express, PostgreSQL 16, plain HTML/JavaScript UI, Stripe (test mode), Docker.
+**Stack:** Node.js 20, Express, TypeScript, PostgreSQL 16, plain HTML/JavaScript UI, Stripe (test mode), Docker.
 
 ## Local setup
 

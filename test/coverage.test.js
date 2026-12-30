@@ -5,7 +5,7 @@ process.env.JWT_SECRET||='test-access';process.env.REFRESH_SECRET||='test-refres
 delete process.env.STRIPE_SECRET_KEY;
 
 test('API and billing, in process',{skip},async t=>{
- const {app,db,migrate}=require('../server'),billing=require('../billing');
+ const {app,db,migrate}=require('../dist/server'),billing=require('../dist/billing');
  await migrate();
  const server=app.listen(0),base=`http://localhost:${server.address().port}`;
  t.after(async()=>{server.close();await db.end()});

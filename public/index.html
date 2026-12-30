@@ -1,20 +1,39 @@
 <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FlowSuite</title>
 <style>body{font:15px system-ui;max-width:640px;margin:2rem auto;padding:0 1rem}input,button,select{padding:8px;margin:3px}li{margin:4px 0}</style>
 <h1>FlowSuite</h1>
-<div id="auth"><input id="org" placeholder="Organization (register)"><input id="name" placeholder="Name (register)"><input id="email" placeholder="Email"><input id="password" type="password" placeholder="Password">
-<button onclick="login('register')">Register</button><button onclick="login('login')">Login</button></div>
-<div id="app" hidden><p id="usage"></p><select id="plan" onchange="act('/billing/plan','POST',{plan:this.value})"><option value="">Change plan (mock)</option><option>Free</option><option>Starter</option><option>Professional</option></select>
-<h2>Projects</h2><input id="project" placeholder="New project"><button onclick="act('/projects','POST',{name:project.value})">Add</button><ul id="projects"></ul>
-<h2>Customers</h2><input id="customer" placeholder="New customer"><button onclick="act('/customers','POST',{name:customer.value})">Add</button><ul id="customers"></ul></div>
+<div id="auth"><input id="org" placeholder="Organization (register)"><input id="name" placeholder="Name (register / invite)"><input id="email" placeholder="Email"><input id="password" type="password" placeholder="Password">
+<button onclick="login('/auth/register')">Register</button><button onclick="login('/auth/login')">Login</button>
+<p><input id="code" placeholder="Invite token"><button onclick="login('/invites/accept')">Accept invite</button></p></div>
+<div id="app" hidden><button onclick="logout()">Logout</button><p id="usage"></p>
+<select id="plan" onchange="act('/billing/plan','POST',{plan:this.value})"><option value="">Change plan (mock)</option><option>Free</option><option>Starter</option><option>Professional</option></select>
+<h2>Projects</h2><div class="staff"><input id="project" placeholder="New project"><button onclick="act('/projects','POST',{name:project.value})">Add</button></div><ul id="projects"></ul>
+<h2>Tasks</h2><div class="staff"><input id="title" placeholder="Task title"><select id="tproject"></select><select id="assignee"></select>
+<button onclick="act('/tasks','POST',{title:document.getElementById('title').value,project_id:tproject.value,assignee_id:assignee.value})">Add</button></div><ul id="tasks"></ul>
+<div class="staff"><h2>Customers</h2><input id="customer" placeholder="New customer"><button onclick="act('/customers','POST',{name:customer.value})">Add</button><ul id="customers"></ul>
+<h2>Members</h2><div class="admin"><input id="invmail" placeholder="Invite email"><select id="invrole"><option>Member</option><option>Manager</option><option>Admin</option></select><button onclick="invite()">Invite</button><p id="token"></p></div><ul id="members"></ul></div>
+<div class="admin"><h2>Audit log</h2><ul id="audit"></ul></div></div>
 <script>
-let token;const $=id=>document.getElementById(id);
+let token,me;const $=id=>document.getElementById(id);
+const el=(tag,text,props)=>Object.assign(document.createElement(tag),{textContent:text},props);
+const opts=(list,now,change)=>{const s=el('select','');s.append(...list.map(v=>el('option',v)));s.value=now;s.onchange=()=>change(s.value);return s};
 async function api(path,method='GET',body){const r=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body)});
- const d=await r.json();if(!r.ok){alert(d.error?d.error.message:'Too many attempts');throw d}return d}
-async function login(kind){const d=await api('/auth/'+kind,'POST',{organization:$('org').value,name:$('name').value,email:$('email').value,password:$('password').value});
+ const d=await r.json().catch(()=>({error:{message:'Too many attempts. Try later.'}}));if(!r.ok){alert(d.error.message);throw d}return d}
+async function login(path){const d=await api(path,'POST',{organization:$('org').value,name:$('name').value,email:$('email').value,password:$('password').value,token:$('code').value});
  token=d.access;$('auth').hidden=true;$('app').hidden=false;load()}
-async function list(id){const rows=await api('/'+id);$(id).replaceChildren(...rows.map(x=>{const li=document.createElement('li');li.textContent=x.name;return li}))}
-async function load(){const me=await api('/me');await list('projects');if(me.role!=='Member')await list('customers');
- $('plan').hidden=me.role!=='Owner';if(['Owner','Admin'].includes(me.role)){const u=await api('/usage');
- $('usage').textContent=`${u.plan}: seats ${u.seats_used}/${u.seats}, projects ${u.projects_used}/${u.projects??'∞'}`}}
-async function act(p,m,b){await api(p,m,b);load()}
+async function logout(){await api('/auth/logout','POST');location.reload()}
+async function act(p,m,b){try{await api(p,m,b)}finally{load()}}
+async function invite(){const d=await api('/invites','POST',{email:$('invmail').value,role:$('invrole').value});$('token').textContent='Invite token (share this): '+d.token;load()}
+const fill=(id,rows,make)=>$(id).replaceChildren(...rows.map(make));
+async function load(){me=await api('/me');const staff=me.role!=='Member',admin=['Owner','Admin'].includes(me.role),owner=me.role==='Owner';
+ document.querySelectorAll('.staff').forEach(e=>e.hidden=!staff);document.querySelectorAll('.admin').forEach(e=>e.hidden=!admin);$('plan').hidden=!owner;
+ const projects=await api('/projects');fill('projects',projects,p=>el('li',p.name));fill('tproject',projects,p=>el('option',p.name,{value:p.id}));
+ const members=staff?await api('/members'):[];
+ $('assignee').replaceChildren(el('option','Unassigned',{value:''}),...members.map(m=>el('option',m.name,{value:m.id})));
+ fill('tasks',await api('/tasks'),t=>{const li=el('li',t.title+' ');li.append(opts(['To Do','In Progress','Done'],t.status,v=>act('/tasks/'+t.id,'PATCH',{status:v})));return li});
+ if(staff){fill('customers',await api('/customers'),c=>el('li',c.name));
+  fill('members',members,m=>{const li=el('li',`${m.name} (${m.email}) - ${m.role} `);
+   if(owner&&m.id!==me.id)li.append(opts(['Member','Manager','Admin'],m.role,v=>act('/members/'+m.id,'PATCH',{role:v})),el('button','Remove',{onclick:()=>act('/members/'+m.id,'DELETE')}));return li})}
+ if(admin){const u=await api('/usage');$('usage').textContent=`${u.plan}: seats ${u.seats_used}/${u.seats}, projects ${u.projects_used}/${u.projects??'∞'}`;
+  fill('audit',await api('/audit'),a=>el('li',`${new Date(a.at).toLocaleString()}: ${a.action} ${a.target} (by user ${a.actor_id})`))}
+ else $('usage').textContent=''}
 </script>

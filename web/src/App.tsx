@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, clear, Me, save, signedIn, Tokens } from './api';
@@ -23,7 +24,7 @@ function Login() {
   return (
     <AuthForm title="Log in" button="Log in" fields={[email, password]} onSubmit={(v) => signIn('/auth/login', v)}>
       <Link to="/register">Create an organization</Link> · <Link to="/invite">Accept invite</Link> ·{' '}
-      <Link to="/reset">Reset password</Link>
+      <Link to="/forgot">Forgot password?</Link>
     </AuthForm>
   );
 }
@@ -64,7 +65,22 @@ function Reset() {
         go('/login');
       }}
     >
-      <p>Ask your Owner or Admin for a reset token.</p>
+      <p>Use the link from your email, or ask your Owner or Admin.</p>
+      <Link to="/login">Back to log in</Link>
+    </AuthForm>
+  );
+}
+
+function Forgot() {
+  const [sent, setSent] = useState('');
+  return (
+    <AuthForm
+      title="Forgot password"
+      button="Send reset link"
+      fields={[email]}
+      onSubmit={async (v) => setSent((await api<{ message: string }>('/password/forgot', 'POST', v)).message)}
+    >
+      {sent && <p role="status" className="mb-2 text-green-700">{sent}</p>}
       <Link to="/login">Back to log in</Link>
     </AuthForm>
   );
@@ -92,6 +108,7 @@ export default function App() {
       <Route path="/register" element={<Register />} />
       <Route path="/invite" element={<Invite />} />
       <Route path="/reset" element={<Reset />} />
+      <Route path="/forgot" element={<Forgot />} />
     </Routes>
   );
 }

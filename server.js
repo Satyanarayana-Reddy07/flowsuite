@@ -35,7 +35,8 @@ app.post('/api/invites/accept',h(async(req,res)=>{const b=req.body,name=str(b.na
   if(!i) fail(404,'Invite not found');
   const p=await lockPlan(c,i.org_id);
   if(await count(c,'SELECT count(*) FROM users WHERE org_id=$1',i.org_id)>=p.seats) fail(403,'Seat limit reached. Ask the Owner to upgrade.','PLAN_LIMIT');
-  return (await q('INSERT INTO users(org_id,name,email,pass,role) VALUES($1,$2,$3,$4,$5) RETURNING *',[i.org_id,name,i.email,hash,i.role],c))[0]});
+  const [n]=await q('INSERT INTO users(org_id,name,email,pass,role) VALUES($1,$2,$3,$4,$5) RETURNING *',[i.org_id,name,i.email,hash,i.role],c);
+  await audit(c,n,'INVITE_ACCEPTED',n.email);return n});
  res.status(201).json(tokens(u))}));
 
 // everything below needs a login; role is read from DB on every request
@@ -56,6 +57,7 @@ app.post('/api/invites',admins,h(async(req,res)=>{const email=mail(req.body.emai
  if(!['Admin','Manager','Member'].includes(role)) fail(400,'Invalid role');
  const token=crypto.randomBytes(24).toString('hex');
  await tx(async c=>{const p=await lockPlan(c,org);
+  if((await q('SELECT 1 FROM users WHERE email=$1',[email],c)).length) fail(409,'Email already in use','CONFLICT');
   const used=await count(c,'SELECT (SELECT count(*) FROM users WHERE org_id=$1)+(SELECT count(*) FROM invites WHERE org_id=$1) AS count',org);
   if(used>=p.seats) fail(403,`${p.name} plan allows ${p.seats} seats. Upgrade to Starter or Professional.`,'PLAN_LIMIT');
   await c.query('INSERT INTO invites VALUES($1,$2,$3,$4)',[token,org,email,role]);await audit(c,req.u,'INVITE',email)});
@@ -104,6 +106,6 @@ app.get('/api/usage',admins,h(async(req,res)=>res.json((await q(`SELECT o.plan,p
 app.post('/api/billing/plan',owner,h(async(req,res)=>{const [p]=await q('SELECT name FROM plans WHERE name=$1',[req.body.plan]);
  if(!p) fail(400,'Unknown plan');await q('UPDATE orgs SET plan=$1 WHERE id=$2',[p.name,req.u.org_id]);await audit(db,req.u,'PLAN_CHANGE',p.name);res.json({plan:p.name})}));
 app.get('/api/audit',admins,h(async(req,res)=>res.json(await q('SELECT actor_id,action,target,at FROM audit_logs WHERE org_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3',[req.u.org_id,...page(req)]))));
-app.use((e,req,res,next)=>{const status=e.code==='23505'?409:e.status||500;if(status===500)console.error(e);
- res.status(status).json({error:{code:e.code||'ERROR',message:e.code==='23505'?'Email already in use':status===500?'Server error':e.message,status}})});
+app.use((e,req,res,next)=>{const bad=['22P02','22007','22008'].includes(e.code);const status=e.code==='23505'?409:bad?400:e.status||500;if(status===500)console.error(e);
+ res.status(status).json({error:{code:e.code||'ERROR',message:e.code==='23505'?'Email already in use':bad?'Invalid input':status===500?'Server error':e.message,status}})});
 app.listen(process.env.PORT||3000,()=>console.log('FlowSuite running'));

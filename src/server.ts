@@ -8,8 +8,11 @@ import rateLimit from 'express-rate-limit';
 import { Pool, PoolClient } from 'pg';
 import * as billing from './billing';
 import * as cache from './cache';
+import { PrismaClient } from '@prisma/client';
 import { AppError, Connection, Role, User, fail } from './types';
 const db = new Pool({ connectionString: process.env.DATABASE_URL });
+// queries are moving to Prisma in stages; pg remains for the ones not yet moved
+const prisma = new PrismaClient();
 if (!process.env.JWT_SECRET || !process.env.REFRESH_SECRET) throw new Error('JWT_SECRET and REFRESH_SECRET required');
 const AS = process.env.JWT_SECRET,
   RS = process.env.REFRESH_SECRET!;
@@ -64,6 +67,10 @@ async function tx<T>(f: (c: PoolClient) => Promise<T>): Promise<T> {
     c.release();
   }
 }
+const toId = (v: string): number => {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : fail(400, 'Invalid input', 'VALIDATION');
+};
 // org row lock: parallel requests cannot cross a limit
 const lockPlan = async (c: Connection, org: number) =>
   (
@@ -222,7 +229,13 @@ app.get(
   '/api/members',
   staff,
   h(async (req, res) =>
-    res.json(await q('SELECT id,name,email,role FROM users WHERE org_id=$1 ORDER BY id', [req.u.org_id])),
+    res.json(
+      await prisma.user.findMany({
+        where: { org_id: req.u.org_id },
+        select: { id: true, name: true, email: true, role: true },
+        orderBy: { id: 'asc' },
+      }),
+    ),
   ),
 );
 app.post(
@@ -262,12 +275,11 @@ app.patch(
     const role = req.body.role;
     if (!['Admin', 'Manager', 'Member'].includes(role) || +req.params.id === req.u.id)
       fail(400, 'Invalid change');
-    const r = await q('UPDATE users SET role=$1 WHERE id=$2 AND org_id=$3 RETURNING id', [
-      role,
-      +req.params.id,
-      req.u.org_id,
-    ]);
-    if (!r.length) fail(404, 'Member not found');
+    const r = await prisma.user.updateMany({
+      where: { id: toId(req.params.id), org_id: req.u.org_id },
+      data: { role },
+    });
+    if (!r.count) fail(404, 'Member not found');
     await audit(db, req.u, 'ROLE_CHANGE', req.params.id + ' -> ' + role);
     res.json({ ok: true });
   }),
@@ -277,11 +289,8 @@ app.delete(
   owner,
   h(async (req, res) => {
     if (+req.params.id === req.u.id) fail(400, 'Owner cannot remove self');
-    const r = await q('DELETE FROM users WHERE id=$1 AND org_id=$2 RETURNING id', [
-      +req.params.id,
-      req.u.org_id,
-    ]);
-    if (!r.length) fail(404, 'Member not found');
+    const r = await prisma.user.deleteMany({ where: { id: toId(req.params.id), org_id: req.u.org_id } });
+    if (!r.count) fail(404, 'Member not found');
     await audit(db, req.u, 'REMOVE', req.params.id);
     res.json({ ok: true });
   }),
@@ -360,32 +369,33 @@ app.patch(
     res.json(r[0]);
   }),
 );
-for (const [path, table] of [
-  ['projects', 'projects'],
-  ['customers', 'customers'],
-]) {
+// rename and archive; org_id in the filter keeps organizations isolated
+const change = (
+  kind: 'projects' | 'customers',
+  id: number,
+  org_id: number,
+  data: { name?: string; archived?: boolean },
+) =>
+  kind === 'projects'
+    ? prisma.project.updateMany({ where: { id, org_id }, data })
+    : prisma.customer.updateMany({ where: { id, org_id }, data });
+for (const kind of ['projects', 'customers'] as const) {
   app.patch(
-    `/api/${path}/:id`,
+    `/api/${kind}/:id`,
     staff,
     h(async (req, res) => {
-      const r = await q(`UPDATE ${table} SET name=$1 WHERE id=$2 AND org_id=$3 RETURNING id`, [
-        str(req.body.name, 'name'),
-        +req.params.id,
-        req.u.org_id,
-      ]);
-      if (!r.length) fail(404, 'Not found');
-      res.json(r[0]);
+      const id = toId(req.params.id);
+      const r = await change(kind, id, req.u.org_id, { name: str(req.body.name, 'name') });
+      if (!r.count) fail(404, 'Not found');
+      res.json({ id });
     }),
   );
   app.delete(
-    `/api/${path}/:id`,
+    `/api/${kind}/:id`,
     staff,
     h(async (req, res) => {
-      const r = await q(`UPDATE ${table} SET archived=true WHERE id=$1 AND org_id=$2 RETURNING id`, [
-        +req.params.id,
-        req.u.org_id,
-      ]);
-      if (!r.length) fail(404, 'Not found');
+      const r = await change(kind, toId(req.params.id), req.u.org_id, { archived: true });
+      if (!r.count) fail(404, 'Not found');
       res.json({ ok: true });
     }),
   );
@@ -393,30 +403,33 @@ for (const [path, table] of [
 app.get(
   '/api/customers',
   staff,
-  h(async (req, res) =>
+  h(async (req, res) => {
+    const [take, skip] = page(req);
     res.json(
-      await q(
-        'SELECT id,name,email FROM customers WHERE org_id=$1 AND NOT archived ORDER BY id LIMIT $2 OFFSET $3',
-        [req.u.org_id, ...page(req)],
-      ),
-    ),
-  ),
+      await prisma.customer.findMany({
+        where: { org_id: req.u.org_id, archived: false },
+        select: { id: true, name: true, email: true },
+        orderBy: { id: 'asc' },
+        take,
+        skip,
+      }),
+    );
+  }),
 );
 app.post(
   '/api/customers',
   staff,
   h(async (req, res) =>
-    res
-      .status(201)
-      .json(
-        (
-          await q('INSERT INTO customers(org_id,name,email) VALUES($1,$2,$3) RETURNING id,name,email', [
-            req.u.org_id,
-            str(req.body.name, 'name'),
-            req.body.email || null,
-          ])
-        )[0],
-      ),
+    res.status(201).json(
+      await prisma.customer.create({
+        data: {
+          org_id: req.u.org_id,
+          name: str(req.body.name, 'name'),
+          email: req.body.email ? str(req.body.email, 'email') : null,
+        },
+        select: { id: true, name: true, email: true },
+      }),
+    ),
   ),
 );
 

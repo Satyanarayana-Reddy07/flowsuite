@@ -247,6 +247,24 @@
       }
     },
     "/api/invites": {
+      "get": {
+        "tags": [
+          "Members"
+        ],
+        "summary": "List pending invites",
+        "description": "Allowed: Owner, Admin",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
       "post": {
         "tags": [
           "Members"
@@ -1222,6 +1240,75 @@
           },
           "403": {
             "description": "Role or plan does not allow this"
+          }
+        }
+      }
+    },
+    "/api/invites/{email}": {
+      "delete": {
+        "tags": [
+          "Members"
+        ],
+        "summary": "Cancel a pending invite",
+        "description": "Allowed: Owner, Admin",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/password/forgot": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Email a password reset link (same answer for unknown emails)",
+        "description": "Allowed: Anyone with the token",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         }
       }

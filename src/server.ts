@@ -9,6 +9,7 @@ import * as billing from './billing';
 import * as cache from './cache';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { AppError, Role, User, fail } from './types';
+import { sendReset } from './mail';
 const prisma = new PrismaClient();
 if (!process.env.JWT_SECRET || !process.env.REFRESH_SECRET) throw new Error('JWT_SECRET and REFRESH_SECRET required');
 const AS = process.env.JWT_SECRET,
@@ -142,6 +143,31 @@ app.post(
   }),
 );
 
+// same answer whether or not the account exists, so emails cannot be probed
+app.post(
+  '/api/password/forgot',
+  rateLimit({
+    windowMs: 60 * 60e3,
+    store: cache.limiterStore(),
+    limit: 5,
+    keyGenerator: (r) => 'forgot:' + String(r.body.email).toLowerCase(),
+  }),
+  h(async (req, res) => {
+    const u = await prisma.user.findUnique({ where: { email: mail(req.body.email) } });
+    if (u) {
+      const token = crypto.randomBytes(24).toString('hex');
+      await prisma.$transaction(async (c) => {
+        await c.reset.create({ data: { token: sha(token), user_id: u.id, expires: new Date(Date.now() + 3600e3) } });
+        await audit(c, u, 'PASSWORD_RESET_REQUESTED', u.id);
+      });
+      // the link uses our configured address, never the request's Host header
+      const base = process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000';
+      // not awaited: response time must not reveal whether the account exists
+      sendReset(u.email, `${base}/reset?token=${token}`).catch((e) => console.error(e));
+    }
+    res.json({ message: 'If that email has an account, a reset link has been sent.' });
+  }),
+);
 app.post(
   '/api/password/reset',
   h(async (req, res) => {
@@ -154,6 +180,7 @@ app.post(
         fail(404, 'Reset token is invalid or expired');
       // tv+1 ends every old session
       const u = await c.user.update({ where: { id: r.user_id }, data: { pass: hash, tv: { increment: 1 } } });
+      await c.reset.deleteMany({ where: { user_id: u.id } }); // other links stop working too
       await audit(c, u, 'PASSWORD_RESET', u.id);
     });
     res.json({ ok: true });
@@ -236,6 +263,31 @@ app.post(
       await audit(c, req.u, 'INVITE', email);
     });
     res.status(201).json({ token });
+  }),
+);
+// pending invites hold a seat, so they must be visible (to copy the link again) and cancellable
+app.get(
+  '/api/invites',
+  admins,
+  h(async (req, res) => {
+    res.json(
+      await prisma.invite.findMany({
+        where: { org_id: req.u.org_id },
+        select: { email: true, role: true, token: true },
+        orderBy: { email: 'asc' },
+      }),
+    );
+  }),
+);
+app.delete(
+  '/api/invites/:email',
+  admins,
+  h(async (req, res) => {
+    const email = String(req.params.email);
+    const r = await prisma.invite.deleteMany({ where: { email, org_id: req.u.org_id } });
+    if (!r.count) fail(404, 'Invite not found');
+    await audit(prisma, req.u, 'INVITE_CANCEL', email);
+    res.json({ ok: true });
   }),
 );
 app.patch(

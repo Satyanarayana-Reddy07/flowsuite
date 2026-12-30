@@ -17,6 +17,8 @@ services:
       REFRESH_SECRET: ${REFRESH_SECRET:-dev-only-change-me-too}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     depends_on: {db: {condition: service_healthy}, redis: {condition: service_healthy}}
   web:
     build: ./web

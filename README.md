@@ -27,6 +27,8 @@ The app also runs without Stripe keys; plan changes are then unavailable.
 | `REFRESH_SECRET` | Signs refresh tokens. Required |
 | `STRIPE_SECRET_KEY` | Stripe test secret key |
 | `STRIPE_WEBHOOK_SECRET` | Verifies webhook signatures |
+| `BREVO_API_KEY` | Brevo API key for password reset emails |
+| `MAIL_FROM` | Sender address verified in Brevo |
 | `APP_URL` | Public URL for Stripe redirects. Set this when deployed |
 | `PORT` | Defaults to 3000 |
 

@@ -29,10 +29,25 @@ test('API and billing, in process',{skip},async t=>{
   await ok(404,'POST','/invites/accept','',{token:'nope',name:'x',password:'password123'});
  });
 
+ await t.test('forgot password',async()=>{
+  delete process.env.BREVO_API_KEY;
+  const u=await signup(),id=(await ok(200,'GET','/me',u.access)).id;
+  const known=await ok(200,'POST','/password/forgot','',{email:u.email});
+  assert.deepStrictEqual(await ok(200,'POST','/password/forgot','',{email:mail('nobody')}),known);
+  assert.strictEqual((await db.query('SELECT 1 FROM resets WHERE user_id=$1',[id])).rowCount,1);
+ });
+
  await t.test('members and password reset',async()=>{
   const adm=await join('Admin'),mem=await join('Member');
   await ok(403,'POST','/invites',o.access,{email:mail('x')});           // Free: 3 seats
   await ok(200,'GET','/members',o.access);
+  const pend=mail('p');
+  await ok(200,'DELETE',`/members/${mem.id}`,o.access);
+  await ok(201,'POST','/invites',o.access,{email:pend,role:'Member'});
+  assert.strictEqual((await ok(200,'GET','/invites',o.access)).length,1);
+  await ok(200,'DELETE',`/invites/${encodeURIComponent(pend)}`,o.access);
+  await ok(404,'DELETE',`/invites/${encodeURIComponent(pend)}`,o.access);
+  Object.assign(mem,await join('Member'));
   await ok(200,'PATCH',`/members/${mem.id}`,o.access,{role:'Manager'});
   await ok(400,'PATCH',`/members/${me.id}`,o.access,{role:'Member'});
   await ok(404,'PATCH','/members/999999',o.access,{role:'Member'});

@@ -19,6 +19,15 @@ test('Manager and Admin cannot do Owner actions',async()=>{const o=await owner('
  assert.strictEqual((await call('/usage','GET',mgr)).status,403);
  assert.strictEqual((await call('/billing/plan','POST',adm,{plan:'Starter'})).status,403)});
 
+test('pending invite can be listed and cancelled only by its own organization',async()=>{const a=await owner('i'),b=await owner('j'),email=mail('p');
+ await call('/invites','POST',a.token,{email});
+ assert.strictEqual((await call('/invites','GET',a.token)).body[0].email,email);
+ assert.deepStrictEqual((await call('/invites','GET',b.token)).body,[]);
+ const path='/invites/'+encodeURIComponent(email);
+ assert.strictEqual((await call(path,'DELETE',b.token)).status,404);
+ assert.strictEqual((await call(path,'DELETE',a.token)).status,200);
+ assert.deepStrictEqual((await call('/invites','GET',a.token)).body,[])});
+
 test('other organization stays isolated; bad input is rejected',async()=>{const a=await owner('a'),b=await owner('b');
  await call('/customers','POST',a.token,{name:'secret'});
  const me=(await call('/me','GET',a.token)).body;

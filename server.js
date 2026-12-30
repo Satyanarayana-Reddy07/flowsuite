@@ -96,7 +96,7 @@ app.post('/api/members/:id/reset',admins,h(async(req,res)=>{const id=+req.params
  res.status(201).json({token})}));
 
 app.get('/api/projects',h(async(req,res)=>{const mine=req.u.role==='Member';
- res.json(await q(`SELECT id,name FROM projects p WHERE org_id=$1 AND NOT archived ${mine?'AND EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=p.id AND t.assignee_id=$4)':''} ORDER BY id LIMIT $2 OFFSET $3`,
+ res.json(await q(`SELECT id,name,(SELECT c.id FROM customers c WHERE c.id=p.customer_id AND NOT c.archived) AS customer_id FROM projects p WHERE org_id=$1 AND NOT archived ${mine?'AND EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=p.id AND t.assignee_id=$4)':''} ORDER BY id LIMIT $2 OFFSET $3`,
  [req.u.org_id,...page(req),...(mine?[req.u.id]:[])]))}));
 app.post('/api/projects',staff,h(async(req,res)=>{const name=str(req.body.name,'name');
  const r=await tx(async c=>{const p=await lockPlan(c,req.u.org_id);
@@ -104,6 +104,12 @@ app.post('/api/projects',staff,h(async(req,res)=>{const name=str(req.body.name,'
    fail(403,`${p.name} plan allows ${p.projects} projects. Upgrade your plan.`,'PLAN_LIMIT');
   return (await q('INSERT INTO projects(org_id,name) VALUES($1,$2) RETURNING id,name',[req.u.org_id,name],c))[0]});
  res.status(201).json(r)}));
+// link or unlink (customer_id null); both rows must belong to the caller's organization
+app.patch('/api/projects/:id/customer',staff,h(async(req,res)=>{const cid=req.body.customer_id?+req.body.customer_id:null,org=req.u.org_id;
+ if(cid!==null&&!(await q('SELECT 1 FROM customers WHERE id=$1 AND org_id=$2 AND NOT archived',[cid,org])).length) fail(404,'Customer not found');
+ const r=await q('UPDATE projects SET customer_id=$1 WHERE id=$2 AND org_id=$3 AND NOT archived RETURNING id,customer_id',[cid,+req.params.id,org]);
+ if(!r.length) fail(404,'Project not found');
+ await audit(db,req.u,'PROJECT_CUSTOMER',req.params.id+' -> '+(cid??'none'));res.json(r[0])}));
 for(const [path,table] of [['projects','projects'],['customers','customers']]){
  app.patch(`/api/${path}/:id`,staff,h(async(req,res)=>{const r=await q(`UPDATE ${table} SET name=$1 WHERE id=$2 AND org_id=$3 RETURNING id`,[str(req.body.name,'name'),+req.params.id,req.u.org_id]);
   if(!r.length) fail(404,'Not found');res.json(r[0])}));
@@ -141,6 +147,7 @@ app.use((e,req,res,next)=>{const bad=['22P02','22007','22008'].includes(e.code);
 async function migrate(){
  if(!(await q("SELECT to_regclass('orgs') AS t"))[0].t) await db.query(require('fs').readFileSync(require.resolve('./schema.sql'),'utf8'));
  await db.query('ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text, ADD COLUMN IF NOT EXISTS stripe_customer text');
+ await db.query('ALTER TABLE projects ADD COLUMN IF NOT EXISTS customer_id int REFERENCES customers');
  await db.query('CREATE TABLE IF NOT EXISTS resets(token text PRIMARY KEY, user_id int NOT NULL REFERENCES users ON DELETE CASCADE, expires timestamptz NOT NULL)');
 }
 // started directly: run the server. required by tests: only export it

@@ -61,6 +61,15 @@ test('API and billing, in process',{skip},async t=>{
   await ok(403,'GET','/customers',m.access);
   const c=await ok(201,'POST','/customers',a,{name:'c',email:'c@test.com'});
   await ok(200,'GET','/customers?page=1',a);
+  const link=(st,token,pid,customer_id)=>ok(st,'PATCH',`/projects/${pid}/customer`,token,{customer_id});
+  await link(200,a,p.id,c.id);
+  assert.strictEqual((await ok(200,'GET','/projects',a)).find(x=>x.id===p.id).customer_id,c.id);
+  await link(403,m.access,p.id,c.id);
+  const other=await signup();
+  const foreign=await ok(201,'POST','/customers',other.access,{name:'f'});
+  await link(404,a,p.id,foreign.id);     // another organization's customer
+  await link(404,other.access,p.id,foreign.id); // another organization's project
+  await link(200,a,p.id,null);
   for(const [kind,id] of [['projects',p.id],['customers',c.id]]){
    await ok(200,'PATCH',`/${kind}/${id}`,a,{name:'renamed'});
    await ok(200,'DELETE',`/${kind}/${id}`,a);

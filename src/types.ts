@@ -1,7 +1,6 @@
-import { Pool, PoolClient } from 'pg';
+import type { PrismaClient } from '@prisma/client';
 
-export type Database = Pool;
-export type Connection = Pool | PoolClient;
+export type Database = PrismaClient;
 export type Role = 'Owner' | 'Admin' | 'Manager' | 'Member';
 export interface User {
   id: number;

@@ -10,36 +10,30 @@ async function sync(db: Database, stripe: Stripe, subId: string) {
   const org = Number(s.metadata.org_id),
     plan = s.metadata.plan;
   if (!org || !plan || !['Starter', 'Professional'].includes(plan)) return;
-  const c = await db.connect();
-  try {
-    await c.query('BEGIN');
-    const [o] = (await c.query('SELECT plan,stripe_sub,sub_status FROM orgs WHERE id=$1 FOR UPDATE', [org]))
-      .rows;
+  await db.$transaction(async (c) => {
+    await c.$queryRaw`SELECT id FROM orgs WHERE id=${org} FOR UPDATE`;
+    const o = await c.org.findUnique({ where: { id: org } });
     let next: PaidPlan | undefined;
     if (['active', 'trialing', 'past_due'].includes(s.status))
       next = { plan, sub: s.id, status: s.cancel_at_period_end ? 'CANCELLED' : s.status.toUpperCase() };
     else if (['canceled', 'unpaid', 'incomplete_expired'].includes(s.status) && o && o.stripe_sub === s.id)
       next = { plan: 'Free', sub: null, status: 'EXPIRED' };
-    if (o && next) {
-      await c.query(
-        'UPDATE orgs SET plan=$1,stripe_sub=$2,sub_status=$3,stripe_customer=COALESCE($5,stripe_customer) WHERE id=$4',
-        [next.plan, next.sub, next.status, org, s.customer || null],
-      );
-      if (o.plan !== next.plan || o.sub_status !== next.status)
-        await c.query('INSERT INTO audit_logs(org_id,actor_id,action,target) VALUES($1,$2,$3,$4)', [
-          org,
-          Number(s.metadata.user_id) || null,
-          'PLAN_CHANGE',
-          `${next.plan} (${next.status})`,
-        ]);
-    }
-    await c.query('COMMIT');
-  } catch (e) {
-    await c.query('ROLLBACK');
-    throw e;
-  } finally {
-    c.release();
-  }
+    if (!o || !next) return;
+    const customer = typeof s.customer === 'string' ? s.customer : s.customer?.id;
+    await c.org.update({
+      where: { id: org },
+      data: { plan: next.plan, stripe_sub: next.sub, sub_status: next.status, stripe_customer: customer || undefined },
+    });
+    if (o.plan !== next.plan || o.sub_status !== next.status)
+      await c.auditLog.create({
+        data: {
+          org_id: org,
+          actor_id: Number(s.metadata.user_id) || null,
+          action: 'PLAN_CHANGE',
+          target: `${next.plan} (${next.status})`,
+        },
+      });
+  });
 }
 
 const client = () => (process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null);
@@ -90,11 +84,10 @@ const product = async (stripe: Stripe, plan: string) => {
 };
 
 async function changePlan(db: Database, stripe: Stripe | null, user: User, planName: unknown, origin: string) {
-  const [p] = (await db.query('SELECT name,price FROM plans WHERE name=$1', [planName])).rows;
+  const p = await db.plan.findUnique({ where: { name: String(planName) } });
   if (!p) fail(400, 'Unknown plan');
   if (!stripe) fail(503, 'Billing is not configured. Set STRIPE_SECRET_KEY.');
-  const [o] = (await db.query('SELECT plan,stripe_sub,stripe_customer FROM orgs WHERE id=$1', [user.org_id]))
-    .rows;
+  const o = await db.org.findUniqueOrThrow({ where: { id: user.org_id } });
   if (p.price === 0) {
     if (!o.stripe_sub) fail(400, 'You are already on the Free plan');
     await stripe.subscriptions.update(o.stripe_sub, { cancel_at_period_end: true });
@@ -104,7 +97,7 @@ async function changePlan(db: Database, stripe: Stripe | null, user: User, planN
   const metadata = { org_id: String(user.org_id), user_id: String(user.id), plan: p.name };
   const price_data = {
     currency: 'inr',
-    unit_amount: p.price * 100,
+    unit_amount: p.price! * 100,
     recurring: { interval: 'month' },
     product: await product(stripe, p.name),
   };
@@ -134,13 +127,13 @@ async function changePlan(db: Database, stripe: Stripe | null, user: User, planN
 }
 // plan changes come from our audit log, payments from Stripe invoices
 async function history(db: Database, stripe: Stripe | null, orgId: number) {
-  const changes = (
-    await db.query(
-      "SELECT target,at FROM audit_logs WHERE org_id=$1 AND action='PLAN_CHANGE' ORDER BY id DESC LIMIT 20",
-      [orgId],
-    )
-  ).rows;
-  const [o] = (await db.query('SELECT stripe_sub,stripe_customer FROM orgs WHERE id=$1', [orgId])).rows;
+  const changes = await db.auditLog.findMany({
+    where: { org_id: orgId, action: 'PLAN_CHANGE' },
+    select: { target: true, at: true },
+    orderBy: { id: 'desc' },
+    take: 20,
+  });
+  const o = await db.org.findUniqueOrThrow({ where: { id: orgId } });
   const filter = o.stripe_customer
     ? { customer: o.stripe_customer }
     : o.stripe_sub

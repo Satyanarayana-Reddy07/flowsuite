@@ -1,6 +1,6 @@
 # Architecture
 
-    Browser (public/index.html) --> Express API (server.js, billing.js) --> PostgreSQL
+    Browser (React, web/) --> Express API (src/) --> Prisma --> PostgreSQL
     Stripe --- signed webhook ----> /api/billing/webhook
 
 ## Tenant isolation
@@ -22,7 +22,7 @@ The server re-reads each subscription from Stripe before updating the database, 
 out-of-order events are safe. Cancelling keeps paid features until the period ends.
 
 ## Known trade-offs
-- `schema.sql` runs only on a new database; there is no migration tool yet.
+- Schema changes are Prisma migrations in `prisma/migrations`, applied at startup; databases created before Prisma are marked as already at `0_init`.
 - The compose file has no database volume for data, so data is not guaranteed to survive container removal.
 - Without `REDIS_URL` the login rate limit is held in memory, per instance.
 - Invite and reset tokens are shared manually; the app does not send email.

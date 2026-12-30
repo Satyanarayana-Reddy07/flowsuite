@@ -1,0 +1,131 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Plan {
+  name String @id
+  price Int?
+  seats Int?
+  projects Int?
+  api Int?
+  analytics Boolean?
+  orgs Org[]
+
+  @@map("plans")
+}
+
+model Org {
+  id Int @id @default(autoincrement())
+  name String
+  plan String @default("Free")
+  stripe_sub String?
+  sub_status String?
+  stripe_customer String?
+  planRef Plan @relation(fields: [plan], references: [name], onDelete: NoAction, onUpdate: NoAction)
+  users User[]
+  invites Invite[]
+  projects Project[]
+  tasks Task[]
+  customers Customer[]
+
+  @@map("orgs")
+}
+
+model User {
+  id Int @id @default(autoincrement())
+  org_id Int
+  name String
+  email String @unique
+  pass String
+  role String
+  tv Int @default(0)
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tasks Task[]
+  resets Reset[]
+
+  @@map("users")
+}
+
+model Invite {
+  token String @id
+  org_id Int
+  email String @unique
+  role String
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("invites")
+}
+
+model Project {
+  id Int @id @default(autoincrement())
+  org_id Int
+  name String
+  archived Boolean? @default(false)
+  customer_id Int?
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  customer Customer? @relation(fields: [customer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tasks Task[]
+
+  @@map("projects")
+}
+
+model Task {
+  id Int @id @default(autoincrement())
+  org_id Int
+  project_id Int
+  title String
+  assignee_id Int?
+  status String @default("To Do")
+  due DateTime? @db.Date
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  project Project @relation(fields: [project_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  assignee User? @relation(fields: [assignee_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@map("tasks")
+}
+
+model Customer {
+  id Int @id @default(autoincrement())
+  org_id Int
+  name String
+  email String?
+  archived Boolean? @default(false)
+  org Org @relation(fields: [org_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  projects Project[]
+
+  @@map("customers")
+}
+
+model AuditLog {
+  id Int @id @default(autoincrement())
+  org_id Int
+  actor_id Int?
+  action String?
+  target String?
+  at DateTime? @default(now()) @db.Timestamptz(6)
+
+  @@map("audit_logs")
+}
+
+model Usage {
+  org_id Int
+  month String
+  calls Int?
+  @@id([org_id, month])
+
+  @@map("usage")
+}
+
+model Reset {
+  token String @id
+  user_id Int
+  expires DateTime @db.Timestamptz(6)
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("resets")
+}

@@ -5,10 +5,11 @@ process.env.JWT_SECRET||='test-access';process.env.REFRESH_SECRET||='test-refres
 delete process.env.STRIPE_SECRET_KEY;
 
 test('API and billing, in process',{skip},async t=>{
- const {app,db,migrate}=require('../dist/server'),billing=require('../dist/billing');
+ const {app,prisma,migrate}=require('../dist/server'),billing=require('../dist/billing');
+ const {Pool}=require('pg'),db=new Pool({connectionString:process.env.DATABASE_URL}); // test fixtures only
  await migrate();
  const server=app.listen(0),base=`http://localhost:${server.address().port}`;
- t.after(async()=>{server.close();await db.end()});
+ t.after(async()=>{server.close();await db.end();await prisma.$disconnect()});
  const call=async(method,path,token,body)=>{const r=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body&&JSON.stringify(body)});return {status:r.status,body:await r.json()}};
  const ok=async(status,...args)=>{const r=await call(...args);assert.strictEqual(r.status,status,args[0]+' '+args[1]+' '+JSON.stringify(r.body));return r.body};
  const mail=n=>`${n}${Date.now()}${Math.random().toString(36).slice(2,7)}@test.com`;
@@ -110,21 +111,21 @@ test('API and billing, in process',{skip},async t=>{
   const stripe={products:{create:async()=>{}},checkout:{sessions:{create:async()=>({url:'https://checkout.test'})}},
    subscriptions:{retrieve:async()=>sub,update:async(id,c)=>{Object.assign(sub,{cancel_at_period_end:c.cancel_at_period_end,metadata:c.metadata||sub.metadata})}}};
   const org=async()=>(await db.query('SELECT plan,sub_status FROM orgs WHERE id=$1',[u.org_id])).rows[0];
-  const change=plan=>billing.changePlan(db,stripe,u,plan,base);
+  const change=plan=>billing.changePlan(prisma,stripe,u,plan,base);
   await assert.rejects(change('Free'),{status:400});
   assert.ok((await change('Starter')).url);
-  await billing.sync(db,stripe,sub.id);
+  await billing.sync(prisma,stripe,sub.id);
   assert.deepStrictEqual(await org(),{plan:'Starter',sub_status:'ACTIVE'});
   await change('Professional');
   assert.strictEqual((await org()).plan,'Professional');
   await change('Free');
   assert.strictEqual((await org()).sub_status,'CANCELLED');
   sub.status='canceled';
-  await billing.sync(db,stripe,sub.id);
+  await billing.sync(prisma,stripe,sub.id);
   assert.deepStrictEqual(await org(),{plan:'Free',sub_status:'EXPIRED'});
   stripe.invoices={list:async()=>({data:[{created:1700000000,amount_paid:49900,currency:'inr',status:'paid',hosted_invoice_url:'https://invoice.test'}]})};
   await db.query('UPDATE orgs SET stripe_customer=$1 WHERE id=$2',['cus_1',u.org_id]);
-  const h=await billing.history(db,stripe,u.org_id);
+  const h=await billing.history(prisma,stripe,u.org_id);
   assert.strictEqual(h.payments[0].amount,499);
   assert.ok(h.changes.length>=3);
   await ok(200,'GET','/billing/history',x.access);
@@ -135,7 +136,7 @@ test('API and billing, in process',{skip},async t=>{
   process.env.STRIPE_WEBHOOK_SECRET='whsec_test';
   let broken=false;
   const fake={webhooks:real.webhooks,subscriptions:{retrieve:async()=>{if(broken) throw new Error('down');return {metadata:{}}}}};
-  const w=express();w.post('/hook',billing.webhook(db,fake));
+  const w=express();w.post('/hook',billing.webhook(prisma,fake));
   const s=w.listen(0);
   const send=async(event,signature)=>{const payload=JSON.stringify(event);
    return (await fetch(`http://localhost:${s.address().port}/hook`,{method:'POST',headers:{'Content-Type':'application/json',

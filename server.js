@@ -14,6 +14,7 @@ const str=(v,n)=>(typeof v==='string'&&v.trim()&&v.length<=200)?v.trim():fail(40
 const mail=v=>str(v,'email').toLowerCase();
 const newMail=v=>{const e=mail(v);return /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(e)?e:fail(400,'Enter a valid email','VALIDATION')};
 const pwd=v=>(typeof v==='string'&&v.length>=8&&v.length<=72)?v:fail(400,'Password must be 8-72 characters','VALIDATION');
+const sha=v=>crypto.createHash('sha256').update(v).digest('hex');
 const tokens=u=>({access:jwt.sign({id:u.id,tv:u.tv},AS,{expiresIn:'15m'}),refresh:jwt.sign({id:u.id,tv:u.tv},RS,{expiresIn:'7d'})});
 const audit=(c,u,action,target)=>c.query('INSERT INTO audit_logs(org_id,actor_id,action,target) VALUES($1,$2,$3,$4)',[u.org_id,u.id,action,String(target)]);
 async function tx(f){const c=await db.connect();try{await c.query('BEGIN');const r=await f(c);await c.query('COMMIT');return r}
@@ -42,6 +43,14 @@ app.post('/api/invites/accept',h(async(req,res)=>{const b=req.body,name=str(b.na
   const [n]=await q('INSERT INTO users(org_id,name,email,pass,role) VALUES($1,$2,$3,$4,$5) RETURNING *',[i.org_id,name,i.email,hash,i.role],c);
   await audit(c,n,'INVITE_ACCEPTED',n.email);return n});
  res.status(201).json(tokens(u))}));
+
+app.post('/api/password/reset',h(async(req,res)=>{const b=req.body,token=str(b.token,'token'),hash=await bcrypt.hash(pwd(b.password),10);
+ await tx(async c=>{const [r]=await q('DELETE FROM resets WHERE token=$1 AND expires>now() RETURNING user_id',[sha(token)],c);
+  if(!r) fail(404,'Reset token is invalid or expired');
+  // tv+1 ends every old session
+  const [u]=await q('UPDATE users SET pass=$1,tv=tv+1 WHERE id=$2 RETURNING id,org_id',[hash,r.user_id],c);
+  await audit(c,u,'PASSWORD_RESET',u.id)});
+ res.json({ok:true})}));
 
 // everything below needs a login; role is read from DB on every request
 app.use('/api',async(req,res,next)=>{try{req.u=await load((req.headers.authorization||'').slice(7),AS);
@@ -73,6 +82,17 @@ app.patch('/api/members/:id',owner,h(async(req,res)=>{const role=req.body.role;
 app.delete('/api/members/:id',owner,h(async(req,res)=>{if(+req.params.id===req.u.id) fail(400,'Owner cannot remove self');
  const r=await q('DELETE FROM users WHERE id=$1 AND org_id=$2 RETURNING id',[+req.params.id,req.u.org_id]);
  if(!r.length) fail(404,'Member not found'); await audit(db,req.u,'REMOVE',req.params.id);res.json({ok:true})}));
+
+// Owner can reset any other member; Admin only Managers and Members (no taking over higher accounts)
+app.post('/api/members/:id/reset',admins,h(async(req,res)=>{const id=+req.params.id;
+ const [t]=await q('SELECT id,role FROM users WHERE id=$1 AND org_id=$2',[id,req.u.org_id]);
+ if(!t) fail(404,'Member not found');
+ if(t.id===req.u.id||(req.u.role==='Admin'&&!['Manager','Member'].includes(t.role))) fail(403,'Your role cannot do this','FORBIDDEN');
+ const token=crypto.randomBytes(24).toString('hex');
+ await tx(async c=>{await c.query('DELETE FROM resets WHERE user_id=$1',[id]);
+  await c.query("INSERT INTO resets VALUES($1,$2,now()+interval '1 hour')",[sha(token),id]);
+  await audit(c,req.u,'PASSWORD_RESET_ISSUED',id)});
+ res.status(201).json({token})}));
 
 app.get('/api/projects',h(async(req,res)=>{const mine=req.u.role==='Member';
  res.json(await q(`SELECT id,name FROM projects p WHERE org_id=$1 AND NOT archived ${mine?'AND EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=p.id AND t.assignee_id=$4)':''} ORDER BY id LIMIT $2 OFFSET $3`,
@@ -117,6 +137,7 @@ app.use((e,req,res,next)=>{const bad=['22P02','22007','22008'].includes(e.code);
 async function migrate(){
  if(!(await q("SELECT to_regclass('orgs') AS t"))[0].t) await db.query(require('fs').readFileSync(require.resolve('./schema.sql'),'utf8'));
  await db.query('ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text');
+ await db.query('CREATE TABLE IF NOT EXISTS resets(token text PRIMARY KEY, user_id int NOT NULL REFERENCES users ON DELETE CASCADE, expires timestamptz NOT NULL)');
 }
 migrate()
  .then(()=>app.listen(process.env.PORT||3000,()=>console.log('FlowSuite running')))

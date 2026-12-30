@@ -3,7 +3,8 @@
 <h1>FlowSuite</h1>
 <div id="auth"><input id="org" placeholder="Organization (register)"><input id="name" placeholder="Name (register / invite)"><input id="email" placeholder="Email"><input id="password" type="password" placeholder="Password">
 <button onclick="login('/auth/register')">Register</button><button onclick="login('/auth/login')">Login</button>
-<p><input id="code" placeholder="Invite token"><button onclick="login('/invites/accept')">Accept invite</button></p></div>
+<p><input id="code" placeholder="Invite token"><button onclick="login('/invites/accept')">Accept invite</button></p>
+<p><input id="rtoken" placeholder="Reset token"><input id="rpass" type="password" placeholder="New password"><button onclick="resetPassword()">Reset password</button></p></div>
 <div id="app" hidden><button onclick="logout()">Logout</button><p id="usage"></p>
 <select id="plan" onchange="changePlan(this)"><option value="">Change plan</option><option>Free</option><option>Starter</option><option>Professional</option></select>
 <h2>Projects</h2><div class="staff"><input id="project" placeholder="New project"><button onclick="act('/projects','POST',{name:project.value})">Add</button></div><ul id="projects"></ul>
@@ -20,6 +21,8 @@ async function api(path,method='GET',body){const r=await fetch('/api'+path,{meth
  const d=await r.json().catch(()=>({error:{message:'Too many attempts. Try later.'}}));if(!r.ok){alert(d.error.message);throw d}return d}
 async function login(path){const d=await api(path,'POST',{organization:$('org').value,name:$('name').value,email:$('email').value,password:$('password').value,token:$('code').value});
  token=d.access;$('auth').hidden=true;$('app').hidden=false;load()}
+async function resetPassword(){await api('/password/reset','POST',{token:$('rtoken').value,password:$('rpass').value});$('rtoken').value=$('rpass').value='';alert('Password changed. Login with the new password.')}
+async function issueReset(id){const d=await api('/members/'+id+'/reset','POST');$('token').textContent='Reset token (valid 1 hour, share only with that member): '+d.token}
 async function logout(){await api('/auth/logout','POST');location.reload()}
 async function act(p,m,b){try{await api(p,m,b)}finally{load()}}
 async function changePlan(s){const plan=s.value;s.value='';if(!plan)return;
@@ -35,7 +38,8 @@ async function load(){me=await api('/me');const staff=me.role!=='Member',admin=[
  fill('tasks',await api('/tasks'),t=>{const li=el('li',t.title+' ');li.append(opts(['To Do','In Progress','Done'],t.status,v=>act('/tasks/'+t.id,'PATCH',{status:v})));return li});
  if(staff){fill('customers',await api('/customers'),c=>el('li',c.name));
   fill('members',members,m=>{const li=el('li',`${m.name} (${m.email}) - ${m.role} `);
-   if(owner&&m.id!==me.id)li.append(opts(['Member','Manager','Admin'],m.role,v=>act('/members/'+m.id,'PATCH',{role:v})),el('button','Remove',{onclick:()=>act('/members/'+m.id,'DELETE')}));return li})}
+   if(owner&&m.id!==me.id)li.append(opts(['Member','Manager','Admin'],m.role,v=>act('/members/'+m.id,'PATCH',{role:v})),el('button','Remove',{onclick:()=>act('/members/'+m.id,'DELETE')}));
+   if(admin&&m.id!==me.id&&(owner||['Manager','Member'].includes(m.role)))li.append(el('button','Reset token',{onclick:()=>issueReset(m.id)}));return li})}
  if(admin){const u=await api('/usage');$('usage').textContent=`${u.plan}${u.sub_status?' ('+u.sub_status+')':''}: seats ${u.seats_used}/${u.seats}, projects ${u.projects_used}/${u.projects??'∞'}`;
   fill('audit',await api('/audit'),a=>el('li',`${new Date(a.at).toLocaleString()}: ${a.action} ${a.target} (by user ${a.actor_id})`))}
  else $('usage').textContent=''}

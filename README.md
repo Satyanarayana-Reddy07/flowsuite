@@ -61,5 +61,5 @@ GitHub Actions runs lint, build and tests on every push (`.github/workflows/ci.y
 
 ## Not yet done
 
-React + TypeScript UI, Prisma, Redis, password reset, billing history, customer-project linking,
+React + TypeScript UI, Prisma, Redis, billing history, customer-project linking,
 advanced analytics feature, 70% test coverage, cloud deployment.

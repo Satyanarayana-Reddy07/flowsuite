@@ -5,7 +5,7 @@ const db=new Pool({connectionString:process.env.DATABASE_URL});
 const {JWT_SECRET:AS,REFRESH_SECRET:RS}=process.env;
 if(!AS||!RS) throw new Error('JWT_SECRET and REFRESH_SECRET required');
 const stripe=billing.client();
-const app=express(); app.post('/api/billing/webhook',billing.webhook(db,stripe));
+const app=express(); app.set('trust proxy',1); app.post('/api/billing/webhook',billing.webhook(db,stripe));
 app.use(express.json()); app.use(express.static('public'));
 const fail=(status,message,code='ERROR')=>{throw Object.assign(new Error(message),{status,code})};
 const h=f=>(req,res,next)=>f(req,res).catch(next);
@@ -106,13 +106,17 @@ app.get('/api/usage',admins,h(async(req,res)=>res.json((await q(`SELECT o.plan,o
  (SELECT count(*)::int FROM users WHERE org_id=o.id) seats_used,(SELECT count(*)::int FROM projects WHERE org_id=o.id AND NOT archived) projects_used
  FROM orgs o JOIN plans p ON p.name=o.plan WHERE o.id=$1`,[req.u.org_id]))[0])));
 app.post('/api/billing/plan',owner,h(async(req,res)=>{
- const origin=process.env.APP_URL||`${req.protocol}://${req.get('host')}`;
+ const origin=process.env.APP_URL||process.env.RENDER_EXTERNAL_URL||`${req.protocol}://${req.get('host')}`;
  try{res.json(await billing.changePlan(db,stripe,req.u,req.body.plan,origin))}
  catch(e){if(!e.type?.startsWith('Stripe')) throw e; console.error(e);fail(502,'Stripe error: '+e.message,'BILLING')}}));
 app.get('/api/audit',admins,h(async(req,res)=>res.json(await q('SELECT actor_id,action,target,at FROM audit_logs WHERE org_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3',[req.u.org_id,...page(req)]))));
 app.use((e,req,res,next)=>{const bad=['22P02','22007','22008'].includes(e.code);const status=e.code==='23505'?409:bad?400:e.status||500;if(status===500)console.error(e);
  res.status(status).json({error:{code:e.code||'ERROR',message:e.code==='23505'?'Email already in use':bad?'Invalid input':status===500?'Server error':e.message,status}})});
-// adds the billing columns to databases created before this change
-db.query('ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text')
+// cloud databases start empty: create the tables once, then add billing columns to older databases
+async function migrate(){
+ if(!(await q("SELECT to_regclass('orgs') AS t"))[0].t) await db.query(require('fs').readFileSync(require.resolve('./schema.sql'),'utf8'));
+ await db.query('ALTER TABLE orgs ADD COLUMN IF NOT EXISTS stripe_sub text, ADD COLUMN IF NOT EXISTS sub_status text');
+}
+migrate()
  .then(()=>app.listen(process.env.PORT||3000,()=>console.log('FlowSuite running')))
  .catch(e=>{console.error(e);process.exit(1)});

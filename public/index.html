@@ -14,7 +14,8 @@
 <h2>Members</h2><div class="admin"><input id="invmail" placeholder="Invite email"><select id="invrole"><option>Member</option><option>Manager</option><option>Admin</option></select><button onclick="invite()">Invite</button><p id="token"></p></div><ul id="members"></ul></div>
 <div class="owner"><h2>Billing history</h2><h3>Payments</h3><ul id="payments"></ul><h3>Plan changes</h3><ul id="changes"></ul></div>
 <div id="analytics" hidden><h2>Analytics</h2><p id="summary"></p><ul id="workload"></ul></div>
-<div class="admin"><h2>Audit log</h2><ul id="audit"></ul></div></div>
+<div class="admin"><h2>Audit log</h2><select id="faction" onchange="loadAudit(1)"><option value="">All actions</option><option>INVITE</option><option>INVITE_ACCEPTED</option><option>ROLE_CHANGE</option><option>REMOVE</option><option>PASSWORD_RESET_ISSUED</option><option>PASSWORD_RESET</option><option>PROJECT_CUSTOMER</option><option>PLAN_CHANGE</option></select><select id="factor" onchange="loadAudit(1)"></select><ul id="audit"></ul>
+<button id="aprev" onclick="loadAudit(apage-1)">Previous</button> <span id="apos"></span> <button id="anext" onclick="loadAudit(apage+1)">Next</button></div></div>
 <script>
 let token,me;const $=id=>document.getElementById(id);
 const el=(tag,text,props)=>Object.assign(document.createElement(tag),{textContent:text},props);
@@ -32,6 +33,10 @@ async function changePlan(s){const plan=s.value;s.value='';if(!plan)return;
 if(location.search.startsWith('?billing=')){alert(location.search.endsWith('success')?'Payment done. Login to see your new plan.':'Checkout cancelled.');history.replaceState(null,'','/')}
 async function invite(){const d=await api('/invites','POST',{email:$('invmail').value,role:$('invrole').value});$('token').textContent='Invite token (share this): '+d.token;load()}
 const fill=(id,rows,make)=>$(id).replaceChildren(...rows.map(make));
+let apage=1;
+async function loadAudit(n){apage=n;const rows=await api('/audit?'+new URLSearchParams({action:$('faction').value,actor:$('factor').value,page:n}));
+ fill('audit',rows,a=>el('li',`${new Date(a.at).toLocaleString()}: ${a.action} ${a.target} (by ${a.actor??'removed user '+a.actor_id})`));
+ $('apos').textContent='Page '+n;$('aprev').disabled=n===1;$('anext').disabled=rows.length<50}
 async function load(){me=await api('/me');const staff=me.role!=='Member',admin=['Owner','Admin'].includes(me.role),owner=me.role==='Owner';
  document.querySelectorAll('.staff').forEach(e=>e.hidden=!staff);document.querySelectorAll('.admin').forEach(e=>e.hidden=!admin);$('plan').hidden=!owner;document.querySelectorAll('.owner').forEach(e=>e.hidden=!owner);
  const projects=await api('/projects');const customers=staff?await api('/customers'):[];
@@ -51,6 +56,7 @@ async function load(){me=await api('/me');const staff=me.role!=='Member',admin=[
   $('analytics').hidden=!u.analytics;
   if(u.analytics){const a=await api('/analytics');$('summary').textContent=a.status.map(s=>`${s.status}: ${s.count}`).join(', ')+` | Overdue: ${a.overdue}`;
    fill('workload',a.members,m=>el('li',`${m.name}: ${m.open} open, ${m.done} done`))}
-  fill('audit',await api('/audit'),a=>el('li',`${new Date(a.at).toLocaleString()}: ${a.action} ${a.target} (by user ${a.actor_id})`))}
+  const who=$('factor').value;$('factor').replaceChildren(el('option','All members',{value:''}),...members.map(m=>el('option',m.name,{value:m.id})));$('factor').value=who;
+  await loadAudit(1)}
  else{$('usage').textContent='';$('analytics').hidden=true}}
 </script>

@@ -151,7 +151,13 @@ app.get('/api/analytics',admins,entitled('ADVANCED_ANALYTICS'),h(async(req,res)=
   overdue:(await q(`SELECT count(*)::int AS count ${live} WHERE t.org_id=$1 AND t.status<>'Done' AND t.due<CURRENT_DATE`,org))[0].count,
   members:await q(`SELECT u.name,count(t.id) FILTER (WHERE t.status<>'Done')::int AS open,count(t.id) FILTER (WHERE t.status='Done')::int AS done
    FROM users u LEFT JOIN (SELECT t.* ${live}) t ON t.assignee_id=u.id WHERE u.org_id=$1 GROUP BY u.id ORDER BY u.id`,org)})}));
-app.get('/api/audit',admins,h(async(req,res)=>res.json(await q('SELECT actor_id,action,target,at FROM audit_logs WHERE org_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3',[req.u.org_id,...page(req)]))));
+// optional filters: ?action=ROLE_CHANGE&actor=12&page=2
+app.get('/api/audit',admins,h(async(req,res)=>{const {action,actor}=req.query,p=[req.u.org_id,...page(req)];
+ let where='a.org_id=$1';
+ if(action){p.push(String(action));where+=` AND a.action=$${p.length}`}
+ if(actor){p.push(String(actor));where+=` AND a.actor_id=$${p.length}`}
+ res.json(await q(`SELECT a.actor_id,u.name AS actor,a.action,a.target,a.at FROM audit_logs a
+  LEFT JOIN users u ON u.id=a.actor_id AND u.org_id=a.org_id WHERE ${where} ORDER BY a.id DESC LIMIT $2 OFFSET $3`,p))}));
 app.use((e,req,res,next)=>{const bad=['22P02','22007','22008'].includes(e.code);const status=e.code==='23505'?409:bad?400:e.status||500;if(status===500)console.error(e);
  res.status(status).json({error:{code:e.code||'ERROR',message:e.code==='23505'?'Email already in use':bad?'Invalid input':status===500?'Server error':e.message,status}})});
 // cloud databases start empty: create the tables once, then add billing columns to older databases

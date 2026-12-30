@@ -87,6 +87,10 @@ test('API and billing, in process',{skip},async t=>{
   assert.deepStrictEqual(stats.status,[{status:'To Do',count:1}]);
   await db.query("UPDATE orgs SET plan='Free' WHERE id=$1",[me.org_id]);
   await ok(200,'GET','/audit',a);
+  const invites=await ok(200,'GET',`/audit?action=INVITE&actor=${me.id}`,a);
+  assert.ok(invites.length&&invites.every(x=>x.action==='INVITE'&&x.actor_id===me.id));
+  assert.strictEqual((await ok(200,'GET','/audit?page=2',a)).length,0);
+  await ok(400,'GET','/audit?actor=abc',a);
   await ok(503,'POST','/billing/plan',a,{plan:'Starter'});
   await ok(400,'POST','/billing/plan',a,{plan:'Gold'});
  });
